@@ -1,13 +1,17 @@
 import AddIcon from "@mui/icons-material/Add";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlined";
+import DeleteIcon from "@mui/icons-material/Delete";
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import ErrorOutlineIcon from "@mui/icons-material/ErrorOutlineOutlined";
 import LinkIcon from "@mui/icons-material/Link";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
+import PauseOutlinedIcon from "@mui/icons-material/PauseOutlined";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
+import PlayArrowOutlinedIcon from "@mui/icons-material/PlayArrowOutlined";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import CircularProgress from "@mui/material/CircularProgress";
+import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -19,7 +23,7 @@ import { toast } from "sonner";
 
 import { AppLogo } from "@/components/app/AppLogo";
 import { Modal } from "@/components/app/Modal";
-import { Card, CardGroup, CardHeader, PageHeader, SectionHeading, Skeleton, StatusPill } from "@/components/app/ui";
+import { Card, CardGroup, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
 import { api, type AppTest, type LibraryApplication, type LinkedApp } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 
@@ -85,6 +89,10 @@ export const LinkedApplications = () => {
     // Edit form.
     const [editing, setEditing] = useState<LinkedApp | null>(null);
     const [editDraft, setEditDraft] = useState({ name: "", url: "", api_key: "" });
+
+    // Delete confirmation.
+    const [removing, setRemoving] = useState<LinkedApp | null>(null);
+    const [removingBusy, setRemovingBusy] = useState(false);
 
     const load = () =>
         api
@@ -229,13 +237,19 @@ export const LinkedApplications = () => {
         }
     };
 
-    const remove = async (app: LinkedApp) => {
+    /** Deleting a link is irreversible, so it asks first. */
+    const confirmRemove = async () => {
+        if (!removing) return;
+        setRemovingBusy(true);
         try {
-            await api.removeLinkedApp(app.id);
-            toast.success(`${app.name} removed.`);
+            await api.removeLinkedApp(removing.id);
+            toast.success(`${removing.name} removed.`);
+            setRemoving(null);
             load();
         } catch (error) {
             toast.error(error instanceof Error ? error.message : "Could not remove the application.");
+        } finally {
+            setRemovingBusy(false);
         }
     };
 
@@ -338,31 +352,34 @@ export const LinkedApplications = () => {
                                         </Box>
                                     </Box>
 
-                                    <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
-                                        <Tooltip title={app.auto_publish ? "Auto-publish on" : "Auto-publish off"}>
-                                            <Button size="small" variant={app.auto_publish ? "contained" : "outlined"} onClick={() => toggleAutoPublish(app)}>
-                                                {app.auto_publish ? "Auto-publish" : "Paused"}
-                                            </Button>
+                                    <Stack direction="row" spacing={0.25} sx={{ alignItems: "center" }}>
+                                        <Tooltip title={app.auto_publish ? "Auto-publish is on — click to pause" : "Auto-publish is paused — click to turn on"}>
+                                            <IconButton
+                                                size="small"
+                                                color={app.auto_publish ? "primary" : "default"}
+                                                onClick={() => toggleAutoPublish(app)}
+                                                aria-label={app.auto_publish ? `Pause auto-publish for ${app.name}` : `Turn on auto-publish for ${app.name}`}
+                                                aria-pressed={Boolean(app.auto_publish)}
+                                            >
+                                                {app.auto_publish ? <PauseOutlinedIcon fontSize="small" /> : <PlayArrowOutlinedIcon fontSize="small" />}
+                                            </IconButton>
                                         </Tooltip>
                                         <Tooltip title="Test this connection">
                                             <span>
-                                                <Button
-                                                    size="small"
-                                                    startIcon={busyId === app.id ? <CircularProgress size={14} /> : <PlayArrowIcon />}
-                                                    onClick={() => testSaved(app)}
-                                                    disabled={busyId === app.id}
-                                                >
-                                                    Test
-                                                </Button>
+                                                <IconButton size="small" onClick={() => testSaved(app)} disabled={busyId === app.id} aria-label={`Test ${app.name}`}>
+                                                    {busyId === app.id ? <CircularProgress size={16} /> : <PlayArrowIcon fontSize="small" />}
+                                                </IconButton>
                                             </span>
                                         </Tooltip>
-                                        <Button size="small" onClick={() => openEdit(app)}>
-                                            Edit
-                                        </Button>
+                                        <Tooltip title="Edit">
+                                            <IconButton size="small" onClick={() => openEdit(app)} aria-label={`Edit ${app.name}`}>
+                                                <EditOutlinedIcon fontSize="small" />
+                                            </IconButton>
+                                        </Tooltip>
                                         <Tooltip title="Remove">
-                                            <Button size="small" color="error" onClick={() => remove(app)} aria-label={`Remove ${app.name}`}>
-                                                <DeleteOutlineIcon fontSize="small" />
-                                            </Button>
+                                            <IconButton size="small" color="error" onClick={() => setRemoving(app)} aria-label={`Remove ${app.name}`}>
+                                                <DeleteIcon fontSize="small" />
+                                            </IconButton>
                                         </Tooltip>
                                     </Stack>
                                 </Box>
@@ -554,31 +571,36 @@ export const LinkedApplications = () => {
                 </Stack>
             </Modal>
 
-            <Card>
-                <CardHeader title="How a key is used" />
-                <Box sx={{ px: 2.5, py: 2 }}>
-                    <SectionHeading title="Forem API" />
-                    <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                        Forem applications (dev.to and self-hosted instances) send the key in the{" "}
-                        <Box component="span" sx={{ fontFamily: "monospace" }}>api-key</Box> header and accept{" "}
-                        <Box component="span" sx={{ fontFamily: "monospace" }}>application/vnd.forem.api-v1+json</Box>. Testing calls{" "}
-                        <Box component="span" sx={{ fontFamily: "monospace" }}>GET /api/users/me</Box>; publishing posts an article to{" "}
-                        <Box component="span" sx={{ fontFamily: "monospace" }}>POST /api/articles</Box>; taking it down again sends{" "}
-                        <Box component="span" sx={{ fontFamily: "monospace" }}>published: false</Box>.
-                    </Typography>
-                    <SectionHeading title="Mataroa" />
-                    <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                        Mataroa sends the key as <Box component="span" sx={{ fontFamily: "monospace" }}>Authorization: Bearer</Box>. Testing calls{" "}
-                        <Box component="span" sx={{ fontFamily: "monospace" }}>GET /api/posts/</Box>; publishing is{" "}
-                        <Box component="span" sx={{ fontFamily: "monospace" }}>POST /api/posts/</Box>, and a post is identified by its slug, so taking it down
-                        is <Box component="span" sx={{ fontFamily: "monospace" }}>PATCH /api/posts/&lt;slug&gt;/</Box> with an empty{" "}
-                        <Box component="span" sx={{ fontFamily: "monospace" }}>published_at</Box>.
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                        Either way the key is stored encrypted, shown only as its last four characters, and never returned to the browser.
-                    </Typography>
-                </Box>
-            </Card>
+            {/* ---- Delete confirmation ---- */}
+            <Modal
+                isOpen={Boolean(removing)}
+                onClose={() => (removingBusy ? undefined : setRemoving(null))}
+                title="Remove this application?"
+                size="sm"
+                footer={
+                    <>
+                        <Button onClick={() => setRemoving(null)} disabled={removingBusy}>
+                            Keep it
+                        </Button>
+                        <Button
+                            variant="contained"
+                            color="error"
+                            onClick={confirmRemove}
+                            disabled={removingBusy}
+                            startIcon={removingBusy ? <CircularProgress size={16} color="inherit" /> : <DeleteIcon />}
+                        >
+                            Remove
+                        </Button>
+                    </>
+                }
+            >
+                <Typography variant="body2" color="text.secondary">
+                    <Box component="span" sx={{ fontWeight: 600, color: "text.primary" }}>
+                        {removing?.name}
+                    </Box>{" "}
+                    will be unlinked. Published posts stay on the application, but new posts will no longer reach it. This cannot be undone.
+                </Typography>
+            </Modal>
         </Stack>
     );
 };

@@ -241,6 +241,10 @@ Every entry carries a `logo` (its brand mark, used by the picker and the linked 
 alongside the name, URL, API docs and description, so adding an application asks for the
 API key and nothing else.
 
+Each linked application ends in a row of icon actions — pause/resume auto-publish, test,
+edit, remove — and **remove** asks for confirmation first, since unlinking cannot be undone
+(posts already published stay on the application, they just stop receiving new ones).
+
 | Protocol | Applications | Auth | Verify | Publish | Take down |
 | --- | --- | --- | --- | --- | --- |
 | `forem` | dev.to, self-hosted Forem | `api-key: <key>`, `accept: application/vnd.forem.api-v1+json` | `GET /api/users/me` | `POST /api/articles` | `PUT /api/articles/:id` with `published: false` |
