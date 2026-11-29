@@ -109,35 +109,35 @@ export async function uploadToStorage({ userId, buffer, type }) {
     const objectPath = `${userId}/${new Date().toISOString().slice(0, 7)}/${newId("img")}.${type.ext}`;
     const endpoint = `${project}/storage/v1/object/${IMAGE_BUCKET}/${objectPath}`;
 
-    const put = async () =>
-        fetch(endpoint, {
-            method: "POST",
-            headers: {
-                authorization: `Bearer ${key}`,
-                apikey: key,
-                "content-type": type.mime,
-                "x-upsert": "true",
-                "cache-control": "public, max-age=31536000",
-            },
-            body: buffer,
-        });
+    // The bucket exists in a project only after something has made it, so it is
+    // ensured once per process rather than guessed at from an error message.
+    await ensureBucket(project, key);
 
-    let response = await put();
-    if (!response.ok) {
-        const text = await response.text();
-        // A first upload into a project that has never had a bucket fails here.
-        if (/bucket/i.test(text) && /not found|does not exist/i.test(text)) {
-            await createBucket(project, key);
-            response = await put();
-        } else {
-            throw new Error(`Supabase Storage refused the upload (${response.status})${text ? ` — ${text.slice(0, 160)}` : ""}`);
-        }
-    }
+    const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+            authorization: `Bearer ${key}`,
+            apikey: key,
+            "content-type": type.mime,
+            "x-upsert": "true",
+            "cache-control": "public, max-age=31536000",
+        },
+        body: buffer,
+    });
     if (!response.ok) {
         const text = await response.text();
         throw new Error(`Supabase Storage refused the upload (${response.status})${text ? ` — ${text.slice(0, 160)}` : ""}`);
     }
     return `${project}/storage/v1/object/public/${IMAGE_BUCKET}/${objectPath}`;
+}
+
+/** Have we already confirmed the bucket for this project in this process? */
+let bucketReadyFor = null;
+
+async function ensureBucket(project, key) {
+    if (bucketReadyFor === project) return;
+    await createBucket(project, key);
+    bucketReadyFor = project;
 }
 
 async function createBucket(project, key) {
