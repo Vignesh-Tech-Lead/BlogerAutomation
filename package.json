@@ -17,6 +17,7 @@
     "fake:forem": "node scripts/fake-forem.mjs",
     "fake:mataroa": "node scripts/fake-mataroa.mjs",
     "fake:qiita": "node scripts/fake-qiita.mjs",
+    "fake:outrank": "node scripts/fake-outrank.mjs",
     "dev:api": "npm --workspace server run dev",
     "db:migrate": "node scripts/migrate.mjs",
     "vercel:build": "npm --workspace web run build",

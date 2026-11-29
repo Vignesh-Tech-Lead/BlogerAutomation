@@ -54,7 +54,7 @@ async function recordPublish({ id, userId, postId, appId, appName, mode, ok, rem
  * per application.
  */
 export async function pushToApplication({ userId, post, app, mode }) {
-    const { api, apiKey } = appApiForKey(app);
+    const { api, apiKey, settings } = appApiForKey(app);
     const record = { id: newId("push"), userId, postId: post.id, appId: app.id, appName: app.name, mode };
 
     if (!apiKey) {
@@ -64,7 +64,7 @@ export async function pushToApplication({ userId, post, app, mode }) {
     }
 
     try {
-        const created = await publishArticle({ url: app.url, apiKey, api, article: foremArticle(post) });
+        const created = await publishArticle({ url: app.url, apiKey, api, settings, article: foremArticle(post) });
         await recordPublish({
             ...record,
             ok: 1,
@@ -145,7 +145,7 @@ export async function publishPostToApplications(userId, post, mode = "auto") {
  */
 export const liveCopies = async (userId, postId) =>
     sql`
-        SELECT p.*, a.url, a.api, a.api_key_encrypted
+        SELECT p.*, a.url, a.api, a.settings, a.api_key_encrypted
         FROM publish_records p
         JOIN linked_applications a ON a.id = p.app_id AND a.user_id = p.user_id
         WHERE p.user_id = ${userId} AND p.post_id = ${postId}
@@ -164,9 +164,9 @@ export async function refreshLiveCopies({ userId, post }) {
     const records = await liveCopies(userId, post.id);
     const results = [];
     for (const record of records) {
-        const { api, apiKey } = appApiForKey(record);
+        const { api, apiKey, settings } = appApiForKey(record);
         try {
-            const created = await updateArticle({ url: record.url, apiKey, api, remoteId: record.remote_id, article: foremArticle(post) });
+            const created = await updateArticle({ url: record.url, apiKey, api, settings, remoteId: record.remote_id, article: foremArticle(post) });
             const message = "Updated on the application.";
             await sql`UPDATE publish_records SET message = ${message} WHERE id = ${record.id}`;
             results.push({ app: record.app_name, ok: true, url: record.remote_url });
@@ -186,16 +186,16 @@ export async function refreshLiveCopies({ userId, post }) {
 /** Take a post down from the applications that took it automatically. */
 export async function unpublishFromTargets(userId, post) {
     const records = await sql`
-        SELECT p.*, a.url, a.api, a.api_key_encrypted, a.name AS live_name
+        SELECT p.*, a.url, a.api, a.settings, a.api_key_encrypted, a.name AS live_name
         FROM publish_records p
         JOIN linked_applications a ON a.id = p.app_id AND a.user_id = p.user_id
         WHERE p.user_id = ${userId} AND p.post_id = ${post.id}
           AND p.ok = 1 AND p.sync_mode = 'auto' AND p.unpublished_at IS NULL`;
     const results = [];
     for (const record of records) {
-        const { api, apiKey } = appApiForKey(record);
+        const { api, apiKey, settings } = appApiForKey(record);
         try {
-            await unpublishArticle({ url: record.url, apiKey, api, remoteId: record.remote_id });
+            await unpublishArticle({ url: record.url, apiKey, api, settings, remoteId: record.remote_id });
             await sql`UPDATE publish_records SET unpublished_at = ${nowIso()} WHERE id = ${record.id}`;
             results.push({ app: record.app_name, ok: true });
         } catch (error) {

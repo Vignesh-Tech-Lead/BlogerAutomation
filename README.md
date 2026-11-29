@@ -61,7 +61,7 @@ global 30-day timer:
 | **Dashboard** | Greeting hero with recycle-pipeline summary, four colourful KPI cards, publishing-vs-recycling area chart (Recharts), library-mix donut, recycle countdown list, automation activity feed, recent posts table, workspace configuration snapshot. |
 | **Blogs** | Card grid of every post (published / scheduled / draft / recycled), featured post, filter tabs, debounced search, cover gradients, recycle countdowns. |
 | **My Blogs** | Personal library with per-status counts, inline actions (publish, recycle now, restore, edit, details, delete), detail drawer with full metadata and an edit modal. |
-| **Library** | **Add from library** opens a picker with every application in the catalogue — dev.to / Forem, Mataroa and Qiita — with its logo, name, one-line description and protocol, instead of jumping straight to dev.to. Choosing one opens its key form (with a *Choose another* link back); an entry that is already linked is marked. Logos come from each application's own CDN, with a letter tile as the fallback if an image cannot load. |
+| **Library** | **Add from library** opens a picker with every application in the catalogue — dev.to / Forem, Mataroa, Qiita and Outrank — with its logo, name, one-line description and protocol, instead of jumping straight to dev.to. Choosing one opens its key form (with a *Choose another* link back); an entry that is already linked is marked. Logos come from each application's own CDN, with a letter tile as the fallback if an image cannot load. |
 | **Linked Application** | Added from the library by its API key alone, or configured by hand with **name**, **URL** and **API key** (encrypted, shown only as a masked hint). Per-application icon actions: pause/resume auto-publish, test, edit, remove (with confirmation). |
 | **Settings → Account** | Editable display name, member-since / last sign-in, a pointer to Supabase for password resets, and an invite form listing pending invites. |
 | **Settings → API recycle period** | Day slider + presets + numeric input, auto-recycle switch, grace period, **live schedule preview table** (removal date + days left for each live post), and instant re-stamping of live posts on save. |
@@ -128,18 +128,19 @@ with two test accounts (`smoke@blogflow.test` / `Strong#Pass2026`); point
 npm run dev:server   # API only (node --watch)
 npm run dev:web      # frontend only
 npm run build        # production build of the SPA
-npm run smoke        # 163-check API suite (needs a running API + Supabase auth)
+npm run smoke        # 184-check API suite (needs a running API + Supabase auth)
 npm run fake:forem   # stand-in Forem on :4321 — FOREM_TEST_URL for the smoke test
 npm run fake:mataroa # stand-in Mataroa on :4322 — MATAROA_TEST_URL for the smoke test
 npm run fake:qiita   # stand-in Qiita on :4323 — QIITA_TEST_URL for the smoke test
+npm run fake:outrank # stand-in Outrank on :4324 — OUTRANK_TEST_URL for the smoke test
 ```
 
-With those stand-ins running, the suite also proves that dev.to, Mataroa and Qiita actually
-accept a publish, take an edit, and take the article back down:
+With those stand-ins running, the suite also proves that dev.to, Mataroa, Qiita and Outrank
+actually accept a publish, take an edit, and take the article back down:
 
 ```bash
 FOREM_TEST_URL=http://127.0.0.1:4321 MATAROA_TEST_URL=http://127.0.0.1:4322 \
-QIITA_TEST_URL=http://127.0.0.1:4323 npm run smoke
+QIITA_TEST_URL=http://127.0.0.1:4323 OUTRANK_TEST_URL=http://127.0.0.1:4324 npm run smoke
 ```
 
 ### Deploy to Vercel
@@ -252,6 +253,7 @@ edit, remove — and **remove** asks for confirmation first, since unlinking can
 | `forem` | dev.to, self-hosted Forem | `api-key: <key>`, `accept: application/vnd.forem.api-v1+json` | `GET /api/users/me` | `POST /api/articles` | `PUT /api/articles/:id` with `published: false` |
 | `mataroa` | Mataroa | `Authorization: Bearer <key>` | `GET /api/posts/` (reads `post_list`) | `POST /api/posts/` | `PATCH /api/posts/<slug>/` with `published_at: ""` |
 | `qiita` | Qiita | `Authorization: Bearer <token>` | `GET /api/v2/authenticated_user` | `POST /api/v2/items` | `DELETE /api/v2/items/:id` |
+| `outrank` | Outrank | `Authorization: Bearer <key>` | `GET /auth/whoami` | `POST /articles` (+ then `/blog/posts`) | `DELETE /articles/:id` |
 
 Forem follows <https://developers.forem.com/api>; Mataroa follows
 <https://mataroa.blog/api/docs/> and differs in three ways worth knowing: **every path
@@ -275,6 +277,22 @@ Two details worth knowing when adding protocols: `api` carries its own `protocol
 (Qiita and Mataroa are both Bearer, so the auth scheme alone cannot tell them apart), and a
 hand-configured application is routed by URL — `qiita.com` means Qiita, anything else is
 assumed to be a Forem instance.
+
+**Outrank** follows <https://www.outrank.so/docs/api>. Its key (`outr_live_…`) is Bearer and
+acts on one organization, but *articles belong to a product* — the website they are published
+to — so the entry declares one extra setting, **Product ID**, asked for on the same screen as
+the key and editable later. Without it a publish cannot even be attempted, so the API refuses
+to store an Outrank application that has no product id, and the linked row says so if one is
+missing. Writes live under `/api/agent/v1`; an article is created with `POST /articles`
+(`publish: true` sends it to the product's CMS immediately) and an edit is pushed with
+`POST /articles/:id/sync`, which updates the existing post instead of adding a second one.
+Outrank takes **HTML**, so a post's Markdown is converted conservatively on the way out
+(headings, paragraphs, lists, bold/italic/code, links, images); a body that is already HTML is
+passed through untouched. There is no unpublish call, so a takedown deletes the article.
+
+An entry may declare `api.settings` — the non-secret fields it needs beyond the key. They are
+stored as JSON in `linked_applications.settings` (never the key), validated against the entry
+that declares them, and merged rather than replaced when an application is edited.
 
 ### Reviewing what Claude wrote, and images
 

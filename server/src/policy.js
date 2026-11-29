@@ -209,16 +209,16 @@ export async function restampUnpublishDates(userId, recyclePeriodDays) {
  */
 async function removeRemoteArticles(userId, postId) {
     const records = await sql`
-        SELECT p.id, p.app_name, p.remote_id, a.url, a.api, a.api_key_encrypted
+        SELECT p.id, p.app_name, p.remote_id, a.url, a.api, a.settings, a.api_key_encrypted
         FROM publish_records p
         JOIN linked_applications a ON a.id = p.app_id AND a.user_id = p.user_id
         WHERE p.user_id = ${userId} AND p.post_id = ${postId}
           AND p.ok = 1 AND p.sync_mode = 'auto' AND p.unpublished_at IS NULL`;
     const results = [];
     for (const record of records) {
-        const { api, apiKey } = appApiForKey(record);
+        const { api, apiKey, settings } = appApiForKey(record);
         try {
-            await unpublishArticle({ url: record.url, apiKey, api, remoteId: record.remote_id });
+            await unpublishArticle({ url: record.url, apiKey, api, settings, remoteId: record.remote_id });
             await sql`UPDATE publish_records SET unpublished_at = ${nowIso()} WHERE id = ${record.id}`;
             results.push({ app: record.app_name, ok: true });
         } catch (error) {

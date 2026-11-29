@@ -230,6 +230,11 @@ export async function ensureSchema() {
     await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS last_checked_at TIMESTAMPTZ`);
     await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS last_status TEXT NOT NULL DEFAULT ''`);
     await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS last_message TEXT NOT NULL DEFAULT ''`);
+    // Some applications need one more thing before they can take a post — Outrank
+    // publishes into a *product*, so it needs the product id. Kept as free-form
+    // settings (no secrets: the key stays in api_key_encrypted) rather than a
+    // column per integration.
+    await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS settings TEXT NOT NULL DEFAULT '{}'`);
     await optional(`
         DO $$
         BEGIN

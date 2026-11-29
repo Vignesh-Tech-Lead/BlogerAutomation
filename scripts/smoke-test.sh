@@ -92,6 +92,7 @@ echo "== 7d. Images: upload, link, limits"
 if [ -n "${FOREM_TEST_URL:-}" ]; then curl -s -X DELETE -H 'api-key: forem-valid-key-123' $FOREM_TEST_URL/api/articles > /dev/null; fi
 if [ -n "${MATAROA_TEST_URL:-}" ]; then curl -s -X DELETE -H 'authorization: Bearer mataroa-valid-key-123' $MATAROA_TEST_URL/api/posts/ > /dev/null; fi
 if [ -n "${QIITA_TEST_URL:-}" ]; then curl -s -X DELETE -H 'authorization: Bearer qiita-valid-token-123' $QIITA_TEST_URL/api/v2/items > /dev/null; fi
+if [ -n "${OUTRANK_TEST_URL:-}" ]; then curl -s -X DELETE -H 'authorization: Bearer outr_live_smoke_key_123' $OUTRANK_TEST_URL/api/agent/v1/articles > /dev/null; fi
 IMGSTAT=$(curl -s -b /tmp/u.txt $B/images/status)
 check "the image endpoint says where files go" 1 "$(echo "$IMGSTAT" | jget '["supabase","inline"].includes(j.storage)?1:0')"
 # A 1x1 PNG, base64 — real bytes, so the magic-number check is exercised.
@@ -275,6 +276,14 @@ check "Qiita points at its API docs" "https://qiita.com/api/v2/docs" "$(echo "$L
 check "Qiita verifies with authenticated_user" "/api/v2/authenticated_user" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="qiita").api.verify.path')"
 check "Qiita takes an article down with a delete" "DELETE" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="qiita").api.unpublish.method')"
 check "Qiita needs at least one tag" 1 "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="qiita").api.min_tags')"
+check "library lists Outrank" 1 "$(echo "$LIB" | grep -c '"id":"outrank"')"
+check "Outrank is its own protocol" "outrank" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="outrank").protocol')"
+check "Outrank authenticates with a bearer token" "bearer" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="outrank").api.auth')"
+check "Outrank points at its API docs" "https://www.outrank.so/docs/api" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="outrank").docs')"
+check "Outrank verifies with auth/whoami" "/auth/whoami" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="outrank").api.verify.path')"
+check "Outrank lives under its agent base path" "/api/agent/v1" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="outrank").api.base_path')"
+check "Outrank asks for a product id" "product_id" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="outrank").api.settings[0].key')"
+check "the product id is required" true "$(echo "$LIB" | jget 'String(j.applications.find(a=>a.id==="outrank").api.settings[0].required)')"
 
 # A key is proven against the application before it is stored. FOREM_TEST_URL points
 # at a local stand-in for the instance (scripts/fake-forem.mjs); without it the
@@ -359,6 +368,40 @@ if [ -n "$MATAROA" ]; then
   curl -s -o /dev/null -b /tmp/u.txt -X DELETE $B/posts/$MAID
 else
   check "Mataroa key test refuses a bad key" false "$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d '{"library_id":"mataroa","url":"http://127.0.0.1:9","api_key":"mataroa-valid-key-123"}' | jget 'String(j.ok)')"
+fi
+
+# ---- Outrank: needs a product id as well as a key ----------------------------
+OUTRANK=${OUTRANK_TEST_URL:-}
+if [ -n "$OUTRANK" ]; then
+  PRODUCT="8f1c2f7e-1c34-4e63-9a3d-2b7f6d4a9e10"
+  curl -s -X DELETE -H 'authorization: Bearer outr_live_smoke_key_123' $OUTRANK/api/agent/v1/articles > /dev/null
+  outrank_body() { printf '{"library_id":"outrank","url":"%s","api_key":"%s","settings":{"product_id":"%s"}}' "$OUTRANK" "$1" "$2"; }
+  OTEST=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d "$(outrank_body outr_live_smoke_key_123 "$PRODUCT")")
+  check "Outrank accepts a bearer key" true "$(echo "$OTEST" | jget 'String(j.ok)')"
+  check "the Outrank test names the account" 1 "$(echo "$OTEST" | grep -c 'smoke@outrank.test')"
+  check "a wrong Outrank key is refused" false "$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d "$(outrank_body nope "$PRODUCT")" | jget 'String(j.ok)')"
+  # The product is what articles are published into, so it cannot be left out.
+  check "Outrank refuses an application with no product id" 400 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X POST $B/linked-apps/from-library -H "$J" -d "{"library_id":"outrank","url":"$OUTRANK","api_key":"outr_live_smoke_key_123"}")"
+  OA=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/from-library -H "$J" -d "$(outrank_body outr_live_smoke_key_123 "$PRODUCT")" | jget 'j.app.id')
+  check "the product id is stored on the application" "$PRODUCT" "$(curl -s -b /tmp/u.txt $B/linked-apps | jget 'JSON.parse(j.apps.find(a=>a.id==="'$OA'").settings).product_id')"
+  ONEW=$(curl -s -b /tmp/u.txt -X POST $B/posts -H "$J" -d '{"title":"Outrank article","content":"## Body for Outrank\n\nWith a **bold** claim.","category":"General"}')
+  OID=$(echo "$ONEW" | jget 'j.post.id')
+  OMAP=$(curl -s -b /tmp/u.txt -X POST $B/posts/$OID/publish/$OA)
+  check "Outrank accepts a publish" true "$(echo "$OMAP" | jget 'String(j.result.ok)')"
+  check "the Outrank article is live with its own url" 1 "$(echo "$OMAP" | grep -c '/blog/')"
+  check "the article exists on Outrank" 1 "$(curl -s -H 'authorization: Bearer outr_live_smoke_key_123' $OUTRANK/api/agent/v1/articles | grep -c 'Outrank article')"
+  check "the post body reached Outrank as HTML" 1 "$(curl -s -H 'authorization: Bearer outr_live_smoke_key_123' $OUTRANK/api/agent/v1/articles | grep -c '<h2>Body for Outrank</h2>')"
+  # An edit is pushed to the CMS with /sync — the same article, not a second one.
+  OEDIT=$(curl -s -b /tmp/u.txt -X PUT $B/posts/$OID -H "$J" -d '{"title":"Outrank article","content":"Body for Outrank, reviewed.","category":"General"}')
+  check "editing a live Outrank post updates it" 1 "$(echo "$OEDIT" | jget 'j.live_update?.updated?.length>0?1:0')"
+  check "Outrank serves the reviewed body" 1 "$(curl -s -H 'authorization: Bearer outr_live_smoke_key_123' $OUTRANK/api/agent/v1/articles | grep -c 'Body for Outrank, reviewed')"
+  check "the edit did not duplicate the Outrank article" 1 "$(curl -s -H 'authorization: Bearer outr_live_smoke_key_123' $OUTRANK/api/agent/v1/articles | jget 'j.data.filter(a=>a.title==="Outrank article").length')"
+  curl -s -b /tmp/u.txt -X DELETE $B/posts/$OID/publish/$OA > /dev/null
+  check "Outrank takes the article down (deleted)" 0 "$(curl -s -H 'authorization: Bearer outr_live_smoke_key_123' $OUTRANK/api/agent/v1/articles | jget 'j.data.filter(a=>a.title==="Outrank article").length')"
+  curl -s -b /tmp/u.txt -X DELETE $B/linked-apps/$OA > /dev/null
+  curl -s -o /dev/null -b /tmp/u.txt -X DELETE $B/posts/$OID
+else
+  check "Outrank key test refuses a bad key" false "$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d '{"library_id":"outrank","url":"http://127.0.0.1:9","api_key":"outr_live_smoke_key_123","settings":{"product_id":"x"}}' | jget 'String(j.ok)')"
 fi
 
 # ---- Qiita: a third protocol (Bearer auth, no draft state, tags required) -----

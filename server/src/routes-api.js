@@ -599,9 +599,9 @@ api.delete(
             ORDER BY created_at DESC LIMIT 1`;
         if (!record) throw httpError(404, "This post is not published to that application.");
 
-        const { api, apiKey } = appApiForKey(app);
+        const { api, apiKey, settings } = appApiForKey(app);
         try {
-            await unpublishArticle({ url: app.url, apiKey, api, remoteId: record.remote_id });
+            await unpublishArticle({ url: app.url, apiKey, api, settings, remoteId: record.remote_id });
         } catch (error) {
             throw httpError(502, error instanceof Error ? error.message : "The application could not be reached.");
         }
@@ -635,7 +635,7 @@ api.delete(
  * ------------------------------------------------------------------ */
 
 const APP_COLUMNS = `id, user_id, name, url, library_id, api, api_key_hint, status, auto_publish,
-    last_checked_at, last_status, last_message, created_at`;
+    settings, last_checked_at, last_status, last_message, created_at`;
 
 /** The library catalogue, minus anything the browser does not need. */
 api.get(
@@ -657,6 +657,26 @@ api.get(
     }),
 );
 
+/**
+ * The non-secret settings a library entry needs (Outrank's product id). Only the
+ * keys the entry declares are kept, so nothing arbitrary reaches the database, and
+ * a required one must be present before anything is stored.
+ */
+const settingsForEntry = (entry, body, required = true) => {
+    const declared = entry?.api?.settings ?? [];
+    const incoming = body?.settings && typeof body.settings === "object" ? body.settings : {};
+    const values = {};
+    for (const field of declared) {
+        const value = String(incoming[field.key] ?? "").trim();
+        if (!value) {
+            if (required && field.required) throw httpError(400, `Enter the ${field.label.toLowerCase()} for ${entry.name}.`);
+            continue;
+        }
+        values[field.key] = value;
+    }
+    return values;
+};
+
 const appForUser = async (userId, id) => {
     const rows = await sql`SELECT * FROM linked_applications WHERE user_id = ${userId} AND id = ${id} LIMIT 1`;
     if (!rows.length) throw httpError(404, "That application is not linked.");
@@ -677,10 +697,10 @@ const apiForKeyedUrl = (parsedUrl) => {
 };
 
 /** Validate a bare API key against an application before anything is saved. */
-const proveKey = async ({ url, apiKey, api }) => {
+const proveKey = async ({ url, apiKey, api, settings }) => {
     if (!apiKey) throw httpError(400, "Enter the API key for this application.");
     if (apiKey.length < 8) throw httpError(400, "That API key is too short to be valid.");
-    const result = await testApplication({ url, apiKey, api });
+    const result = await testApplication({ url, apiKey, api, settings });
     if (!result.ok) throw httpError(400, result.message);
     return result;
 };
@@ -750,16 +770,18 @@ api.post(
             }
         }
 
-        const checked = await proveKey({ url, apiKey, api: entry.api });
+        // Some applications need one more thing than a key (Outrank: a product).
+        const settings = settingsForEntry(entry, req.body);
+        const checked = await proveKey({ url, apiKey, api: entry.api, settings });
 
         const id = newId("app");
         const hint = `••••${apiKey.slice(-4)}`;
         await sql`
             INSERT INTO linked_applications (id, user_id, name, url, library_id, api, api_key_hash, api_key_encrypted,
-                api_key_hint, status, auto_publish, last_checked_at, last_status, last_message, created_at)
+                api_key_hint, status, auto_publish, settings, last_checked_at, last_status, last_message, created_at)
             VALUES (${id}, ${userId}, ${entry.name}, ${url}, ${entry.id}, ${JSON.stringify(entry.api)},
-                ${sha256(apiKey)}, ${encryptCredential(apiKey)}, ${hint}, ${"connected"}, 1, ${nowIso()},
-                ${checked.ok ? "ok" : "error"}, ${checked.message}, ${nowIso()})`;
+                ${sha256(apiKey)}, ${encryptCredential(apiKey)}, ${hint}, ${"connected"}, 1, ${JSON.stringify(settings)},
+                ${nowIso()}, ${checked.ok ? "ok" : "error"}, ${checked.message}, ${nowIso()})`;
         await logActivity(userId, "linked", `Connected ${entry.name} as ${checked.username ? `@${checked.username}` : "the account"}.`);
         const [app] = await sql.unsafe(`SELECT ${APP_COLUMNS} FROM linked_applications WHERE id = $1`, [id]);
         res.status(201).json({ app, test: checked });
@@ -771,8 +793,8 @@ api.post(
     "/linked-apps/:id/test",
     asyncRoute(async (req, res) => {
         const app = await appForUser(req.user.id, req.params.id);
-        const { api, apiKey } = appApiForKey(app);
-        const result = await testApplication({ url: app.url, apiKey, api });
+        const { api, apiKey, settings } = appApiForKey(app);
+        const result = await testApplication({ url: app.url, apiKey, api, settings });
 
         await sql`
             UPDATE linked_applications
@@ -802,7 +824,9 @@ api.post(
             }
         }
         const api = entry?.api ?? req.body?.api ?? apiForKeyedUrl(url ? new URL(url) : null);
-        const result = await testApplication({ url, apiKey, api });
+        // Unsaved settings are fine here: the form may be testing before saving.
+        const settings = settingsForEntry(entry, req.body, false);
+        const result = await testApplication({ url, apiKey, api, settings });
         // A failed test is a normal answer here, not an error: the form shows it.
         res.json({ ok: result.ok, test: result });
     }),
@@ -829,11 +853,18 @@ api.patch(
         const status = req.body.status ?? app.status;
         const autoPublish = req.body.auto_publish == null ? app.auto_publish : req.body.auto_publish ? 1 : 0;
 
+        // Settings are merged, so a form that edits only the product keeps the rest.
+        const current = appApiForKey(app);
+        const entry = libraryEntry(app.library_id);
+        const settings =
+            req.body.settings == null
+                ? current.settings
+                : { ...current.settings, ...settingsForEntry(entry, req.body, false) };
+
         // A new key replaces the stored one; leaving the field out keeps it.
         const newKey = String(req.body.api_key || "").trim();
         if (newKey) {
-            const { api } = appApiForKey(app);
-            await proveKey({ url: normaliseBaseUrl(url), apiKey: newKey, api });
+            await proveKey({ url: normaliseBaseUrl(url), apiKey: newKey, api: current.api, settings });
         }
         const keyHash = newKey ? sha256(newKey) : app.api_key_hash;
         const keyEncrypted = newKey ? encryptCredential(newKey) : app.api_key_encrypted;
@@ -842,6 +873,7 @@ api.patch(
         await sql`
             UPDATE linked_applications
             SET name = ${name}, url = ${url}, status = ${status}, auto_publish = ${autoPublish},
+                settings = ${JSON.stringify(settings)},
                 api_key_hash = ${keyHash}, api_key_encrypted = ${keyEncrypted}, api_key_hint = ${keyHint}
             WHERE id = ${app.id}`;
         await logActivity(userId, "linked", `${name} updated.`);

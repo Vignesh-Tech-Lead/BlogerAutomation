@@ -34,6 +34,16 @@ const TABS: { key: Tab; label: string }[] = [
     { key: "library", label: "Library" },
 ];
 
+/** Stored JSON settings, tolerant of an older row that holds nothing. */
+const safeParse = (value: string): Record<string, string> => {
+    try {
+        const parsed = JSON.parse(value);
+        return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+        return {};
+    }
+};
+
 /** The saved key is write-only, so every form asks for it explicitly. */
 const TestResult = ({ test }: { test: AppTest | null }) =>
     test ? (
@@ -78,6 +88,8 @@ export const LinkedApplications = () => {
     const [libraryKey, setLibraryKey] = useState("");
     const [libraryUrl, setLibraryUrl] = useState("");
     const [libraryTest, setLibraryTest] = useState<AppTest | null>(null);
+    // Extra non-secret settings an entry asks for (Outrank: the product id).
+    const [librarySettings, setLibrarySettings] = useState<Record<string, string>>({});
     const [testing, setTesting] = useState(false);
 
     // Manual form.
@@ -89,6 +101,7 @@ export const LinkedApplications = () => {
     // Edit form.
     const [editing, setEditing] = useState<LinkedApp | null>(null);
     const [editDraft, setEditDraft] = useState({ name: "", url: "", api_key: "" });
+    const [editSettings, setEditSettings] = useState<Record<string, string>>({});
 
     // Delete confirmation.
     const [removing, setRemoving] = useState<LinkedApp | null>(null);
@@ -109,12 +122,32 @@ export const LinkedApplications = () => {
     }, []);
 
     const entry = useMemo(() => library.find((item) => item.id === entryId), [library, entryId]);
+    /** Settings fields the entry being added asks for (Outrank: the product id). */
+    const entryFields = useMemo(() => entry?.api.settings ?? [], [entry]);
+    /**
+     * A required setting that was never stored (an Outrank application added
+     * before its product id existed) — named on the row, because a publish would
+     * otherwise fail with no visible reason.
+     */
+    const missingSettings = (app: LinkedApp) => {
+        const fields = library.find((item) => item.id === app.library_id)?.api.settings ?? [];
+        const stored = typeof app.settings === "string" ? safeParse(app.settings) : ((app.settings ?? {}) as Record<string, string>);
+        const missing = fields.filter((field) => field.required && !String(stored[field.key] ?? "").trim());
+        return missing.map((field) => field.label).join(", ");
+    };
+
+    /** Settings fields for the application being edited. */
+    const editFields = useMemo(
+        () => library.find((item) => item.id === editing?.library_id)?.api.settings ?? [],
+        [library, editing],
+    );
 
     /** From the picker: the chosen entry opens its key form. */
     const chooseEntry = (id: string) => {
         setEntryId(id);
         setLibraryKey("");
         setLibraryUrl("");
+        setLibrarySettings({});
         setLibraryTest(null);
         setPickerOpen(false);
         setAddOpen(true);
@@ -133,6 +166,7 @@ export const LinkedApplications = () => {
                 library_id: entryId,
                 url: libraryUrl.trim() || undefined,
                 api_key: libraryKey.trim(),
+                settings: librarySettings,
             });
             setLibraryTest(test);
         } catch (error) {
@@ -153,6 +187,7 @@ export const LinkedApplications = () => {
                 library_id: entryId,
                 api_key: libraryKey.trim(),
                 url: libraryUrl.trim() || undefined,
+                settings: librarySettings,
             });
             toast.success(`Added. ${test.message}`);
             setAddOpen(false);
@@ -201,9 +236,14 @@ export const LinkedApplications = () => {
         if (!editing) return;
         setSaving(true);
         try {
-            const body: Record<string, string> = { name: editDraft.name.trim(), url: editDraft.url.trim() };
+            const body: Record<string, string | Record<string, string>> = {
+                name: editDraft.name.trim(),
+                url: editDraft.url.trim(),
+            };
             if (editDraft.api_key.trim()) body.api_key = editDraft.api_key.trim();
-            await api.updateLinkedApp(editing.id, body as Partial<LinkedApp>);
+            // Only send settings when the entry actually declares some.
+            if (editFields.length) body.settings = editSettings;
+            await api.updateLinkedApp(editing.id, body);
             toast.success(`${editDraft.name.trim()} updated.`);
             setEditing(null);
             load();
@@ -256,6 +296,9 @@ export const LinkedApplications = () => {
     const openEdit = (app: LinkedApp) => {
         setEditing(app);
         setEditDraft({ name: app.name, url: app.url, api_key: "" });
+        // Settings arrive as JSON; show them as editable values.
+        const stored = typeof app.settings === "string" ? safeParse(app.settings) : app.settings;
+        setEditSettings({ ...(stored ?? {}) } as Record<string, string>);
     };
 
     return (
@@ -306,7 +349,7 @@ export const LinkedApplications = () => {
                             Nothing linked yet
                         </Typography>
                         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                            Pick an application from the library — dev.to, Forem, Mataroa or Qiita — and paste its API key.
+                            Pick an application from the library — dev.to, Forem, Mataroa, Qiita or Outrank — and paste its API key.
                         </Typography>
                         <Button variant="contained" sx={{ mt: 2 }} startIcon={<AddIcon />} onClick={() => setPickerOpen(true)}>
                             Browse the library
@@ -345,6 +388,11 @@ export const LinkedApplications = () => {
                                             <Typography variant="caption" color="text.secondary">
                                                 Added {relativeTime(app.created_at)}
                                             </Typography>
+                                            {missingSettings(app) ? (
+                                                <Typography variant="caption" color="error">
+                                                    {missingSettings(app)} — add it in Edit
+                                                </Typography>
+                                            ) : null}
                                             <Typography variant="caption" color={app.last_status === "ok" ? "text.secondary" : app.last_status === "error" ? "error" : "text.secondary"}>
                                                 {app.last_checked_at ? `${app.last_status === "ok" ? "Verified" : "Failed"} ${relativeTime(app.last_checked_at)}` : "Never tested"}
                                                 {app.last_message ? ` · ${app.last_message}` : ""}
@@ -451,13 +499,26 @@ export const LinkedApplications = () => {
                 footer={
                     <>
                         <Button onClick={() => setAddOpen(false)}>Cancel</Button>
-                        <Button onClick={testLibraryKey} disabled={testing || !libraryKey.trim()} startIcon={<PlayArrowIcon />}>
+                        <Button
+                            onClick={testLibraryKey}
+                            disabled={
+                                testing ||
+                                !libraryKey.trim() ||
+                                entryFields.some((field) => field.required && !(librarySettings[field.key] ?? "").trim())
+                            }
+                            startIcon={<PlayArrowIcon />}
+                        >
                             {testing ? <CircularProgress size={16} /> : "Test key"}
                         </Button>
                         <Button
                             variant="contained"
                             onClick={addFromLibrary}
-                            disabled={saving || !libraryKey.trim() || !libraryTest?.ok}
+                            disabled={
+                                saving ||
+                                !libraryKey.trim() ||
+                                !libraryTest?.ok ||
+                                entryFields.some((field) => field.required && !(librarySettings[field.key] ?? "").trim())
+                            }
                         >
                             {saving ? <CircularProgress size={16} color="inherit" /> : "Add application"}
                         </Button>
@@ -486,6 +547,20 @@ export const LinkedApplications = () => {
                         placeholder="Paste the key"
                         required
                     />
+                    {entryFields.map((field) => (
+                        <TextField
+                            key={field.key}
+                            label={field.label}
+                            value={librarySettings[field.key] ?? ""}
+                            onChange={(event) => {
+                                setLibrarySettings({ ...librarySettings, [field.key]: event.target.value });
+                                setLibraryTest(null);
+                            }}
+                            placeholder={field.placeholder}
+                            helperText={field.helper}
+                            required={field.required}
+                        />
+                    ))}
                     <TextField
                         label="Instance URL"
                         value={libraryUrl}
@@ -560,6 +635,17 @@ export const LinkedApplications = () => {
                 <Stack spacing={2}>
                     <TextField label="Application name" value={editDraft.name} onChange={(event) => setEditDraft({ ...editDraft, name: event.target.value })} required />
                     <TextField label="URL" value={editDraft.url} onChange={(event) => setEditDraft({ ...editDraft, url: event.target.value })} type="url" required />
+                    {editFields.map((field) => (
+                        <TextField
+                            key={field.key}
+                            label={field.label}
+                            value={editSettings[field.key] ?? ""}
+                            onChange={(event) => setEditSettings({ ...editSettings, [field.key]: event.target.value })}
+                            placeholder={field.placeholder}
+                            helperText={field.helper}
+                            required={field.required}
+                        />
+                    ))}
                     <TextField
                         label="API key"
                         value={editDraft.api_key}

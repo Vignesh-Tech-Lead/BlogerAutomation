@@ -157,6 +157,20 @@ export type AppProtocol = {
     min_tags?: number;
     max_tags?: number;
     max_tag_length?: number;
+    /**
+     * Extra non-secret settings an entry needs before it can publish — Outrank
+     * needs the product id the articles belong to.
+     */
+    settings?: AppSettingField[];
+};
+
+/** One extra field a library entry asks for alongside the API key. */
+export type AppSettingField = {
+    key: string;
+    label: string;
+    placeholder?: string;
+    helper?: string;
+    required?: boolean;
 };
 
 /** An application in the library — configured by its API key alone. */
@@ -201,6 +215,8 @@ export type LinkedApp = {
     last_checked_at: string | null;
     last_status: string;
     last_message: string;
+    /** Non-secret per-application settings (Outrank: `{ product_id }`). */
+    settings?: Record<string, string> | string;
     created_at: string;
 };
 
@@ -426,17 +442,30 @@ export const api = {
 
     library: () => request<{ applications: LibraryApplication[] }>("/library"),
     linkedApps: () => request<{ apps: LinkedApp[] }>("/linked-apps"),
-    updateLinkedApp: (id: string, body: Partial<LinkedApp> & { api_key?: string }) =>
+    updateLinkedApp: (
+        id: string,
+        body: Omit<Partial<LinkedApp>, "settings"> & { api_key?: string; settings?: Record<string, string> },
+    ) =>
         request<{ app: LinkedApp }>(`/linked-apps/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
     addLinkedApp: (body: { name: string; url: string; api_key: string }) =>
         request<{ app: LinkedApp; test: AppTest }>("/linked-apps", { method: "POST", body: JSON.stringify(body) }),
-    addLinkedAppFromLibrary: (body: { library_id: string; api_key: string; url?: string }) =>
+    addLinkedAppFromLibrary: (body: {
+        library_id: string;
+        api_key: string;
+        url?: string;
+        settings?: Record<string, string>;
+    }) =>
         request<{ app: LinkedApp; test: AppTest }>("/linked-apps/from-library", {
             method: "POST",
             body: JSON.stringify(body),
         }),
     /** Prove a key before saving it. A rejected key is a result, not an error. */
-    testLinkedAppKey: (body: { library_id?: string; url?: string; api_key: string }) =>
+    testLinkedAppKey: (body: {
+        library_id?: string;
+        url?: string;
+        api_key: string;
+        settings?: Record<string, string>;
+    }) =>
         request<{ ok: boolean; test: AppTest }>("/linked-apps/test", { method: "POST", body: JSON.stringify(body) }),
     testLinkedApp: (id: string) =>
         request<{ ok: boolean; test: AppTest; app: LinkedApp }>(`/linked-apps/${id}/test`, { method: "POST" }),

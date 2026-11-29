@@ -73,7 +73,7 @@ const request = async ({ url, method, apiKey, keyHeader, accept, body }) => {
  * Prove that a key can actually use the application: `GET /api/users/me` with
  * the key. Returns a small, user-facing result — never the key itself.
  */
-export async function testApplication({ url, apiKey, api }) {
+export async function testApplication({ url, apiKey, api, settings }) {
     const mcp = api ?? {};
     if (isMataroa(mcp)) {
         try {
@@ -85,6 +85,13 @@ export async function testApplication({ url, apiKey, api }) {
     if (isQiita(mcp)) {
         try {
             return await testQiita({ baseUrl: normaliseBaseUrl(url), apiKey, api: mcp });
+        } catch {
+            return { ok: false, status: 0, message: "The application URL is not a valid address." };
+        }
+    }
+    if (isOutrank(mcp)) {
+        try {
+            return await testOutrank({ baseUrl: normaliseBaseUrl(url), apiKey, api: mcp, settings });
         } catch {
             return { ok: false, status: 0, message: "The application URL is not a valid address." };
         }
@@ -136,8 +143,18 @@ export async function testApplication({ url, apiKey, api }) {
  * created article (`id`, `url`, `published`). A draft (`published: false`) is
  * still created remotely, which is why the caller stores the remote id either way.
  */
-export async function publishArticle({ url, apiKey, api, article }) {
+export async function publishArticle({ url, apiKey, api, settings, article }) {
     const mcp = api ?? {};
+    if (isOutrank(mcp)) {
+        return publishOutrank({
+            baseUrl: normaliseBaseUrl(url),
+            apiKey,
+            api: mcp,
+            settings,
+            article,
+            published: article.published !== false,
+        });
+    }
     if (isQiita(mcp)) {
         return publishQiita({
             baseUrl: normaliseBaseUrl(url),
@@ -186,9 +203,12 @@ export async function publishArticle({ url, apiKey, api, article }) {
  * the article is gone from the application, which is worth saying rather than
  * silently republishing a duplicate.
  */
-export async function updateArticle({ url, apiKey, api, remoteId, article }) {
+export async function updateArticle({ url, apiKey, api, settings, remoteId, article }) {
     const mcp = api ?? {};
     if (!remoteId) throw new Error("The application has no record of this article, so it cannot be updated.");
+    if (isOutrank(mcp)) {
+        return updateOutrank({ baseUrl: normaliseBaseUrl(url), apiKey, api: mcp, settings, remoteId, article });
+    }
     if (isQiita(mcp)) {
         return updateQiita({ baseUrl: normaliseBaseUrl(url), apiKey, api: mcp, remoteId, article });
     }
@@ -228,8 +248,11 @@ export async function updateArticle({ url, apiKey, api, remoteId, article }) {
  * article is removed from an application. Forem treats this as "unpublish" and
  * accepts an empty body, which is why no article payload is sent.
  */
-export async function unpublishArticle({ url, apiKey, api, remoteId }) {
+export async function unpublishArticle({ url, apiKey, api, settings, remoteId }) {
     const mcp = api ?? {};
+    if (isOutrank(mcp)) {
+        return unpublishOutrank({ baseUrl: normaliseBaseUrl(url), apiKey, api: mcp, settings, remoteId });
+    }
     if (isQiita(mcp)) {
         return unpublishQiita({ baseUrl: normaliseBaseUrl(url), apiKey, api: mcp, remoteId });
     }
@@ -256,7 +279,9 @@ export async function unpublishArticle({ url, apiKey, api, remoteId }) {
 export const appApiForKey = (app) => {
     const api = typeof app.api === "string" ? safeParse(app.api) : app.api;
     const key = decryptCredential(app.api_key_encrypted) || "";
-    return { api: api ?? {}, apiKey: key };
+    // Non-secret per-application settings (Outrank's product id), stored as JSON.
+    const settings = typeof app.settings === "string" ? safeParse(app.settings) : app.settings;
+    return { api: api ?? {}, apiKey: key, settings: settings ?? {} };
 };
 
 const safeParse = (value) => {
@@ -553,4 +578,201 @@ async function unpublishQiita({ baseUrl, apiKey, api, remoteId }) {
     return result.payload;
 }
 
-export { isMataroa, isQiita, publishMataroa, publishQiita, unpublishMataroa, unpublishQiita, testMataroa, testQiita, updateMataroa, updateQiita };
+/* ------------------------------------------------------------------ *
+ *  Outrank
+ * ------------------------------------------------------------------ *
+ *  https://www.outrank.so/docs/api — everything lives under
+ *  /api/agent/v1 on the Outrank host, Bearer `outr_live_…` keys, and writes are
+ *  scoped to a **product**. A post is created with POST /articles (and goes to the
+ *  product's CMS immediately with `publish: true`); an edited article is pushed to
+ *  the CMS with POST /articles/:id/sync, which updates the existing post instead
+ *  of adding a second one. There is no unpublish call, so a takedown deletes the
+ *  article — which also removes it from the connected CMS.
+ * ------------------------------------------------------------------ */
+
+const isOutrank = (api) => api?.protocol === "outrank";
+
+/** Outrank paths carry the article id, and all of them sit under the base path. */
+const outrankPath = (api, kind, fallback, remoteId) =>
+    `${api?.base_path ?? "/api/agent/v1"}${String(api?.[kind]?.path ?? fallback).replace(":id", encodeURIComponent(remoteId ?? ""))}`;
+
+/** Every Outrank write needs the product; say so plainly instead of sending nothing. */
+const outrankProduct = (settings) => {
+    const productId = String(settings?.product_id ?? "").trim();
+    if (!productId) {
+        throw new Error("This Outrank application has no product id — add one in Edit, then publish again.");
+    }
+    return productId;
+};
+
+/** Outrank takes HTML, so the post's Markdown is converted conservatively. */
+const outrankHtml = (markdown) => {
+    const source = String(markdown ?? "").trim();
+    if (!source) return "";
+    // Already HTML (an imported post, or a body the editor stored as HTML).
+    if (/<(p|h[1-6]|ul|ol|blockquote|pre|div|img|table)[\s>]/i.test(source)) return source;
+    const inline = (text) =>
+        text
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+            .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>")
+            .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>')
+            .replace(/`([^`]+)`/g, "<code>$1</code>");
+    const blocks = source.split(/\n{2,}/);
+    const rendered = blocks.map((block) => {
+        const lines = block.split("\n");
+        const heading = /^(#{1,6})\s+(.*)$/.exec(lines[0]);
+        if (heading && lines.length === 1) {
+            const level = heading[1].length;
+            return `<h${level}>${inline(heading[2])}</h${level}>`;
+        }
+        if (lines.every((line) => /^\s*[-*]\s+/.test(line))) {
+            const items = lines.map((line) => `<li>${inline(line.replace(/^\s*[-*]\s+/, ""))}</li>`).join("");
+            return `<ul>${items}</ul>`;
+        }
+        if (/^!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)$/.test(block.trim())) {
+            const image = /^!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)$/.exec(block.trim());
+            return `<p><img src="${image[2]}" alt="${image[1]}" /></p>`;
+        }
+        return `<p>${lines.map(inline).join("<br />")}</p>`;
+    });
+    return rendered.join("\n");
+};
+
+const outrankRequest = async ({ url, method, apiKey, body }) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+        const response = await fetch(url, {
+            method,
+            headers: {
+                accept: "application/json",
+                authorization: `Bearer ${apiKey}`,
+                ...(body ? { "content-type": "application/json" } : {}),
+            },
+            body: body ? JSON.stringify(body) : undefined,
+            signal: controller.signal,
+            redirect: "follow",
+        });
+        const text = await response.text();
+        let payload = null;
+        try {
+            payload = text ? JSON.parse(text) : null;
+        } catch {
+            payload = null;
+        }
+        return { ok: response.ok, status: response.status, payload, text };
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
+/** Outrank wraps answers in `{ ok, data }`; unwrap it and keep the rest. */
+const outrankData = (payload) => {
+    if (!payload || typeof payload !== "object") return {};
+    return payload.data && typeof payload.data === "object" ? payload.data : payload;
+};
+
+/** /auth/whoami proves the key and says which organization and how much credit is left. */
+async function testOutrank({ baseUrl, apiKey, api, settings }) {
+    const endpoint = resolve(baseUrl, outrankPath(api, "verify", "/auth/whoami"));
+    try {
+        const result = await outrankRequest({ url: endpoint, method: api?.verify?.method ?? "GET", apiKey });
+        if (!result.ok) {
+            return { ok: false, status: result.status, message: describe(result.status, result.text?.slice(0, 160)) };
+        }
+        const data = outrankData(result.payload);
+        const org = data.organization ?? {};
+        const who = data.user?.email || (org.id ? `organization ${String(org.id).slice(0, 8)}` : "the organization");
+        const credits = Number.isFinite(org.article_credits_remaining)
+            ? ` — ${org.article_credits_remaining} article credit(s) left.`
+            : ".";
+        // The key alone is not enough to publish: say whether the product is set.
+        const productId = String(settings?.product_id ?? "").trim();
+        const productNote = productId ? "" : " Add a product id before publishing.";
+        return {
+            ok: true,
+            status: result.status,
+            message: `Connected to ${who}${credits}${productNote}`,
+            username: data.user?.email ?? null,
+            name: org.id ? String(org.id) : null,
+            checked_at: new Date().toISOString(),
+            endpoint,
+        };
+    } catch (error) {
+        const reason =
+            error?.name === "AbortError"
+                ? `No answer from ${baseUrl} within ${REQUEST_TIMEOUT_MS / 1000}s`
+                : "The application could not be reached from this server";
+        return { ok: false, status: 0, message: reason, endpoint };
+    }
+}
+
+/** The article body Outrank takes — title, HTML, and the SEO fields it echoes. */
+const outrankArticle = (article, published) => ({
+    title: article?.title || "Untitled",
+    content_html: outrankHtml(article?.body_markdown),
+    ...(article?.description ? { meta_description: String(article.description).slice(0, 250) } : {}),
+    ...(published ? { publish: true } : {}),
+});
+
+/** Create the article (and, for a publish, send it to the CMS in the same call). */
+async function publishOutrank({ baseUrl, apiKey, api, settings, article, published = true }) {
+    const productId = outrankProduct(settings);
+    const endpoint = resolve(baseUrl, outrankPath(api, "publish", "/articles"));
+    const result = await outrankRequest({
+        url: endpoint,
+        method: api?.publish?.method ?? "POST",
+        apiKey,
+        body: { product_id: productId, ...outrankArticle(article, published) },
+    });
+    if (!result.ok) throw new Error(describe(result.status, result.text?.slice(0, 160)));
+    const created = outrankData(result.payload);
+    const id = created.id ?? result.payload?.id ?? "";
+    return {
+        ...created,
+        remote_id: id === "" ? "" : String(id),
+        remote_url: created.url || created.cms_url || created.live_url || "",
+    };
+}
+
+/** Push an edit to the CMS — /sync updates the existing post, it does not add one. */
+async function updateOutrank({ baseUrl, apiKey, api, settings, remoteId, article }) {
+    const productId = outrankProduct(settings);
+    const endpoint = resolve(baseUrl, outrankPath(api, "update", "/articles/:id/sync", remoteId));
+    const result = await outrankRequest({
+        url: endpoint,
+        method: api?.update?.method ?? "POST",
+        apiKey,
+        body: { product_id: productId, article_id: remoteId, ...outrankArticle(article, false) },
+    });
+    if (!result.ok) {
+        if (result.status === 404) throw new Error("The article no longer exists on Outrank — remove it here and publish again.");
+        throw new Error(describe(result.status, result.text?.slice(0, 160)));
+    }
+    const updated = outrankData(result.payload);
+    return {
+        ...updated,
+        remote_id: updated.id == null ? String(remoteId) : String(updated.id),
+        remote_url: updated.url || updated.cms_url || updated.live_url || "",
+    };
+}
+
+/** Outrank has no unpublish, so a takedown deletes the article. */
+async function unpublishOutrank({ baseUrl, apiKey, api, settings, remoteId }) {
+    if (!remoteId) return null;
+    const productId = String(settings?.product_id ?? "").trim();
+    const endpoint = resolve(baseUrl, outrankPath(api, "unpublish", "/articles/:id", remoteId));
+    const result = await outrankRequest({
+        url: `${endpoint}${productId ? `?product_id=${encodeURIComponent(productId)}` : ""}`,
+        method: api?.unpublish?.method ?? "DELETE",
+        apiKey,
+    });
+    // Already gone is the outcome we wanted.
+    if (!result.ok && result.status !== 404) throw new Error(describe(result.status, result.text?.slice(0, 160)));
+    return result.payload;
+}
+
+export { isMataroa, isOutrank, isQiita, publishMataroa, publishOutrank, publishQiita, unpublishMataroa, unpublishOutrank, unpublishQiita, testMataroa, testOutrank, testQiita, updateMataroa, updateOutrank, updateQiita };

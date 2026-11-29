@@ -17,6 +17,12 @@
  *            JSON bodies, every endpoint ends in a slash, and a post is
  *            published by setting `published_at`.
  *
+ *   outrank  Outrank (outrank.so), an AI SEO service that publishes to the
+ *            connected CMS or its own hosted blog.
+ *            https://www.outrank.so/docs/api — `Authorization: Bearer`,
+ *            JSON bodies, and every write is scoped to a **product**, so this
+ *            entry also asks for the product id.
+ *
  *   qiita    Qiita, the Japanese developer community.
  *            https://qiita.com/api/v2/docs — `Authorization: Bearer <token>`,
  *            JSON bodies, no trailing slash, and an article ("item")
@@ -105,6 +111,46 @@ const qiita = ({ id, name, url, logo, description }) => ({
     },
 });
 
+/**
+ * Outrank: a Bearer key (outr_live_…) acts on one organization, but publishing is
+ * aimed at a product — the website the article belongs to — so the entry declares
+ * one extra setting. An article is created with POST /articles and created already
+ * published with `publish: true`; an edit is pushed to the CMS with POST
+ * /articles/:id/sync, which updates the existing post instead of adding another.
+ * There is no unpublish call, so taking an article down deletes it.
+ */
+const outrank = ({ id, name, url, logo, description }) => ({
+    id,
+    name,
+    url,
+    logo: logo ?? null,
+    docs: "https://www.outrank.so/docs/api",
+    description,
+    protocol: "outrank",
+    api: {
+        protocol: "outrank",
+        auth: "bearer",
+        /** Everything lives under this prefix on the Outrank host. */
+        base_path: "/api/agent/v1",
+        /** Authenticated call that proves the key and names the organization. */
+        verify: { method: "GET", path: "/auth/whoami" },
+        publish: { method: "POST", path: "/articles" },
+        update: { method: "POST", path: "/articles/:id/sync" },
+        unpublish: { method: "DELETE", path: "/articles/:id" },
+        /** Publishing into a hosted/connected CMS needs a product, not just a key. */
+        settings: [
+            {
+                key: "product_id",
+                label: "Product ID",
+                placeholder: "8f1c2f7e-1c34-4e63-9a3d-2b7f6d4a9e10",
+                helper: "The website the articles are published to. Find it in Outrank, or call GET /products with your key.",
+                required: true,
+            },
+        ],
+        verify_detail: "products",
+    },
+});
+
 export const APPLICATION_LIBRARY = [
     forem({
         id: "devto",
@@ -127,6 +173,14 @@ export const APPLICATION_LIBRARY = [
         logo: "https://avatars.githubusercontent.com/u/103937340?s=280&v=4",
         description:
             "A minimal personal blog. The API key is in your blog's settings; it publishes with a Bearer token, and each post gets its own URL on <username>.mataroa.blog.",
+    }),
+    outrank({
+        id: "outrank",
+        name: "Outrank",
+        url: "https://www.outrank.so",
+        logo: "https://www.google.com/s2/favicons?domain=outrank.so&sz=128",
+        description:
+            "AI SEO publishing. Create a key under API Keys as an organization admin, then name the product that articles belong to — Outrank pushes the post to that product's CMS or hosted blog.",
     }),
     qiita({
         id: "qiita",
