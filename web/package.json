@@ -1,0 +1,38 @@
+{
+  "name": "web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@internationalized/date": "^3.8.0",
+    "@react-aria/utils": "^3.29.0",
+    "@react-stately/utils": "^3.10.6",
+    "@untitledui/icons": "^0.0.23",
+    "react": "^19.1.0",
+    "react-aria": "^3.41.1",
+    "react-aria-components": "^1.10.1",
+    "react-dom": "^19.1.0",
+    "react-router-dom": "^7.18.7",
+    "recharts": "^2.15.3",
+    "sonner": "^2.0.5",
+    "tailwind-merge": "^3.3.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/typography": "^0.5.16",
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.1.5",
+    "@types/react-dom": "^19.1.5",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tailwindcss": "^4.1.7",
+    "tailwindcss-animate": "^1.0.7",
+    "tailwindcss-react-aria-components": "^2.0.1",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

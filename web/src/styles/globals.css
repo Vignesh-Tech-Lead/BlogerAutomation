@@ -1,0 +1,103 @@
+@import "tailwindcss";
+@import "./theme.css";
+@import "./typography.css";
+
+@plugin "@tailwindcss/typography";
+@plugin "tailwindcss-react-aria-components";
+@plugin "tailwindcss-animate";
+
+@custom-variant dark (&:where(.dark-mode, .dark-mode *));
+@custom-variant label (& [data-label]);
+@custom-variant focus-input-within (&:has(input:focus));
+
+@utility scrollbar-hide {
+    &::-webkit-scrollbar {
+        display: none;
+        -webkit-appearance: none;
+    }
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+}
+
+html,
+body {
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+/* Hide the default expand arrow on Safari.  */
+details summary::-webkit-details-marker {
+    display: none;
+}
+
+input::-webkit-outer-spin-button,
+input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+input[type="number"] {
+    -moz-appearance: textfield;
+}
+input[type="search"]::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+}
+
+.recharts-surface,
+.recharts-surface g,
+.recharts-surface path {
+    outline: none;
+}
+
+/* ---------- BlogFlow theme additions ---------- */
+
+@theme {
+    --animate-float: float 9s ease-in-out infinite;
+}
+
+@keyframes float {
+    0%,
+    100% {
+        transform: translate3d(0, 0, 0) scale(1);
+    }
+    50% {
+        transform: translate3d(0, -18px, 0) scale(1.03);
+    }
+}
+
+@keyframes shimmer {
+    0% {
+        background-position: 200% 0;
+    }
+    100% {
+        background-position: -200% 0;
+    }
+}
+
+/* Soft scrollbar for the whole app */
+* {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border-secondary, #e4e7ec) transparent;
+}
+
+/* Gradient utility used across the dashboard */
+@utility bg-mesh {
+    background-image:
+        radial-gradient(at 12% 8%, #e9d7fe 0px, transparent 45%),
+        radial-gradient(at 88% 4%, #d1e9ff 0px, transparent 40%),
+        radial-gradient(at 78% 88%, #ccfbef 0px, transparent 42%),
+        radial-gradient(at 18% 92%, #fef0c7 0px, transparent 40%);
+}
+
+@utility card-soft {
+    box-shadow:
+        0 1px 2px rgba(16, 24, 40, 0.04),
+        0 12px 32px -12px rgba(16, 24, 40, 0.14);
+}
+
+@utility text-gradient-brand {
+    background-image: linear-gradient(93deg, #7f56d9 0%, #dd2590 52%, #f79009 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}

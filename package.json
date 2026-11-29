@@ -1,0 +1,21 @@
+{
+  "name": "blogflow-automation",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BlogFlow \u2014 blog post automation platform with dashboard, recycle policy, MCP & API key management",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c magenta,cyan \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "npm --workspace server run dev",
+    "dev:web": "npm --workspace web run dev",
+    "build": "npm --workspace web run build",
+    "start": "npm --workspace server run start",
+    "smoke": "bash scripts/smoke-test.sh"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
