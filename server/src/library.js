@@ -132,7 +132,7 @@ export const APPLICATION_LIBRARY = [
         id: "qiita",
         name: "Qiita",
         url: "https://qiita.com",
-        logo: "https://avatars.githubusercontent.com/u/1674978?s=280&v=4",
+        logo: "https://qiita-organization-images.imgix.net/https%3A%2F%2Fs3-ap-northeast-1.amazonaws.com%2Fqiita-organization-image%2F8a300238df784c9fc4e0683bc2141b3c8c5b7b58%2Foriginal.jpg%3F1638286473?ixlib=rb-4.1.1&auto=compress%2Cformat&s=76a2b7fbba50e6e9e82bcdbcdd99eced",
         description:
             "The Japanese developer community. Create a token at Settings → Applications with the write_qiita scope; every item needs at least one tag, so a post without tags is filed under its category.",
     }),

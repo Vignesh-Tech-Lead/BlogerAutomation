@@ -128,7 +128,7 @@ with two test accounts (`smoke@blogflow.test` / `Strong#Pass2026`); point
 npm run dev:server   # API only (node --watch)
 npm run dev:web      # frontend only
 npm run build        # production build of the SPA
-npm run smoke        # 161-check API suite (needs a running API + Supabase auth)
+npm run smoke        # 163-check API suite (needs a running API + Supabase auth)
 npm run fake:forem   # stand-in Forem on :4321 — FOREM_TEST_URL for the smoke test
 npm run fake:mataroa # stand-in Mataroa on :4322 — MATAROA_TEST_URL for the smoke test
 npm run fake:qiita   # stand-in Qiita on :4323 — QIITA_TEST_URL for the smoke test
@@ -195,7 +195,7 @@ web/
   src/components/app   app shell, cards, widgets, modal
   src/pages/auth/LoginPage.tsx
   src/pages/app/{Dashboard,Blogs,MyBlogs,LinkedApplications,Settings}.tsx
-vercel.json            build, rewrites, cron, security headers
+vercel.json            build, rewrites (API + SPA fallback), cron, security headers
 ```
 
 ## API surface (all under `/api`)

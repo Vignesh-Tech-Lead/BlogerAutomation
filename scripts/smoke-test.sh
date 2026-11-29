@@ -411,6 +411,23 @@ echo "== 18. Account lifecycle stays in Supabase"
 echo "  NOTE  this suite does not delete the Supabase account it signed in with;"
 echo "        remove test users in Supabase → Authentication when you are done."
 
+echo "== 19. Deep links survive a refresh (SPA fallback)"
+# Vercel serves static files first; without a fallback rewrite, a refresh on an
+# app route returns its own 404 instead of the shell. These checks read the
+# routing config the deployment is built from.
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+check "vercel.json rewrites unknown paths to the shell" 1 "$(node -e "
+const c = require('$ROOT/vercel.json');
+const spa = (c.rewrites || []).find((r) => r.destination === '/index.html');
+if (!spa) process.exit(1);
+// Vercel matches a rewrite source against the whole path, so anchor it.
+const re = new RegExp('^' + spa.source + '$');
+const deep = ['/dashboard', '/blogs', '/blogs/123/edit', '/linked-applications', '/settings', '/login'];
+const assets = ['/api/health', '/api/library', '/assets/index-abc.js', '/favicon.svg', '/.well-known/oauth-authorization-server'];
+console.log(deep.every((p) => re.test(p)) && !assets.some((p) => re.test(p)) ? 1 : 0);
+")"
+check "the shell fallback is a real file in the build" 1 "$([ -f "$ROOT/web/dist/index.html" ] && echo 1 || echo 0)"
+
 echo
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

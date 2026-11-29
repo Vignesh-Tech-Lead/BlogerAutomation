@@ -103,7 +103,10 @@ in the UI is something a real signed-in person created.
 3. Deploy. `vercel.json` handles the rest:
 
    * `/api/(.*)` → `api/index.js` (the Express app as one function)
-   * `web/dist` as the static output, with SPA routing
+   * `web/dist` as the static output, with an explicit SPA fallback:
+     any path that is not an API call, a `/.well-known` document or a built
+     asset is rewritten to `/index.html`, so refreshing a deep link such as
+     `/blogs/<id>/edit` serves the app instead of Vercel's `404 NOT_FOUND`
    * daily cron → `/api/cron/recycle`
 
 ## 3. Accounts: invited from Supabase (there is no sign-up form)
