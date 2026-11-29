@@ -160,6 +160,8 @@ export type LibraryApplication = {
     id: string;
     name: string;
     url: string;
+    /** Brand mark URL; absent when an entry has none (the UI shows its initial). */
+    logo?: string | null;
     docs: string;
     description: string;
     protocol: string;

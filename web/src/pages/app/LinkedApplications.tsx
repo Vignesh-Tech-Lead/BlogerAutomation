@@ -10,12 +10,14 @@ import Button from "@mui/material/Button";
 import CircularProgress from "@mui/material/CircularProgress";
 import Link from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import { AppLogo } from "@/components/app/AppLogo";
 import { Modal } from "@/components/app/Modal";
 import { Card, CardGroup, CardHeader, PageHeader, SectionHeading, Skeleton, StatusPill } from "@/components/app/ui";
 import { api, type AppTest, type LibraryApplication, type LinkedApp } from "@/lib/api";
@@ -61,9 +63,14 @@ export const LinkedApplications = () => {
     const [library, setLibrary] = useState<LibraryApplication[]>([]);
     const [busyId, setBusyId] = useState<string | null>(null);
 
+    // The library picker: every application, with its logo and what it is for.
+    // Adding one moves to the key form below, so the first choice is "which
+    // application", not "paste a key and hope it is the right one".
+    const [pickerOpen, setPickerOpen] = useState(false);
+
     // Library form: choose an entry, paste the key, prove it, then add.
     const [addOpen, setAddOpen] = useState(false);
-    const [entryId, setEntryId] = useState("devto");
+    const [entryId, setEntryId] = useState("");
     const [libraryKey, setLibraryKey] = useState("");
     const [libraryUrl, setLibraryUrl] = useState("");
     const [libraryTest, setLibraryTest] = useState<AppTest | null>(null);
@@ -95,12 +102,20 @@ export const LinkedApplications = () => {
 
     const entry = useMemo(() => library.find((item) => item.id === entryId), [library, entryId]);
 
-    const openLibraryAdd = (id: string) => {
+    /** From the picker: the chosen entry opens its key form. */
+    const chooseEntry = (id: string) => {
         setEntryId(id);
         setLibraryKey("");
         setLibraryUrl("");
         setLibraryTest(null);
+        setPickerOpen(false);
         setAddOpen(true);
+    };
+
+    /** Back from the key form to the list of every application. */
+    const backToPicker = () => {
+        setAddOpen(false);
+        setPickerOpen(true);
     };
 
     const testLibraryKey = async () => {
@@ -236,7 +251,7 @@ export const LinkedApplications = () => {
                 actions={
                     <>
                         <Button onClick={() => setManualOpen(true)}>Configure manually</Button>
-                        <Button variant="contained" startIcon={<AddIcon />} onClick={() => openLibraryAdd(entryId)}>
+                        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setPickerOpen(true)}>
                             Add from library
                         </Button>
                     </>
@@ -277,10 +292,10 @@ export const LinkedApplications = () => {
                             Nothing linked yet
                         </Typography>
                         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                            Add dev.to, Forem or Mataroa from the library with its API key.
+                            Pick an application from the library — dev.to, Forem or Mataroa — and paste its API key.
                         </Typography>
-                        <Button variant="contained" sx={{ mt: 2 }} startIcon={<AddIcon />} onClick={() => setTab("library")}>
-                            Open the library
+                        <Button variant="contained" sx={{ mt: 2 }} startIcon={<AddIcon />} onClick={() => setPickerOpen(true)}>
+                            Browse the library
                         </Button>
                     </Card>
                 ) : (
@@ -288,6 +303,7 @@ export const LinkedApplications = () => {
                         {apps.map((app) => (
                             <Box key={app.id} sx={{ px: 2.5, py: 2 }}>
                                 <Box sx={{ display: "flex", alignItems: "flex-start", gap: 2, flexWrap: "wrap" }}>
+                                    <AppLogo name={app.name} src={library.find((item) => item.id === app.library_id)?.logo} size={44} />
                                     <Box sx={{ minWidth: 0, flex: 1 }}>
                                         <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
                                             <Typography variant="subtitle1" sx={{ fontWeight: 600 }} noWrap>
@@ -363,6 +379,7 @@ export const LinkedApplications = () => {
                     ) : (
                         library.map((item) => (
                             <Box key={item.id} sx={{ display: "flex", alignItems: "flex-start", gap: 2, px: 2.5, py: 2, flexWrap: "wrap" }}>
+                                <AppLogo name={item.name} src={item.logo} size={44} />
                                 <Box sx={{ minWidth: 0, flex: 1 }}>
                                     <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
                                         <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
@@ -395,7 +412,7 @@ export const LinkedApplications = () => {
                                         </Typography>
                                     </Box>
                                 </Box>
-                                <Button variant="contained" size="small" startIcon={<AddIcon />} onClick={() => openLibraryAdd(item.id)}>
+                                <Button variant="contained" size="small" startIcon={<AddIcon />} onClick={() => chooseEntry(item.id)}>
                                     Add with API key
                                 </Button>
                             </Box>
@@ -426,6 +443,12 @@ export const LinkedApplications = () => {
                 }
             >
                 <Stack spacing={2}>
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                        <AppLogo name={entry?.name ?? "Application"} src={entry?.logo} size={36} />
+                        <Typography variant="caption" color="text.secondary" sx={{ wordBreak: "break-all" }}>
+                            {entry?.url}
+                        </Typography>
+                    </Box>
                     <Typography variant="body2" color="text.secondary">
                         Paste the API key from {entry?.name ?? "the application"}. The key is checked against the API before
                         anything is saved — {entry?.api.verify.method ?? "GET"} {entry?.api.verify.path ?? "/api/users/me"}.

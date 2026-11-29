@@ -61,6 +61,7 @@ global 30-day timer:
 | **Dashboard** | Greeting hero with recycle-pipeline summary, four colourful KPI cards, publishing-vs-recycling area chart (Recharts), library-mix donut, recycle countdown list, automation activity feed, recent posts table, workspace configuration snapshot. |
 | **Blogs** | Card grid of every post (published / scheduled / draft / recycled), featured post, filter tabs, debounced search, cover gradients, recycle countdowns. |
 | **My Blogs** | Personal library with per-status counts, inline actions (publish, recycle now, restore, edit, details, delete), detail drawer with full metadata and an edit modal. |
+| **Library** | **Add from library** opens a picker with every application in the catalogue — logo, name, one-line description and protocol — instead of jumping straight to dev.to. Choosing one opens its key form (with a *Choose another* link back); an entry that is already linked is marked. Logos come from each application's own CDN, with a letter tile as the fallback if an image cannot load. |
 | **Linked Application** | Each application is configured by hand with three fields — **name**, **URL** and **API key** (stored hashed, shown only as a masked hint). No provider catalogue or suggestions. Per-application auto-publish toggle, edit, “send test post”, remove. |
 | **Settings → Account** | Editable display name, member-since / last sign-in, a pointer to Supabase for password resets, and an invite form listing pending invites. |
 | **Settings → API recycle period** | Day slider + presets + numeric input, auto-recycle switch, grace period, **live schedule preview table** (removal date + days left for each live post), and instant re-stamping of live posts on save. |
@@ -235,6 +236,10 @@ their API key alone. A key is tested against the application before it is stored
 stored key is encrypted (AES-256-GCM, `APP_SECRET`-derived) because publishing has to
 replay it; only the masked hint is returned. Each entry names a **protocol**, and the
 outbound clients in `server/src/forem.js` dispatch on it:
+
+Every entry carries a `logo` (its brand mark, used by the picker and the linked list)
+alongside the name, URL, API docs and description, so adding an application asks for the
+API key and nothing else.
 
 | Protocol | Applications | Auth | Verify | Publish | Take down |
 | --- | --- | --- | --- | --- | --- |

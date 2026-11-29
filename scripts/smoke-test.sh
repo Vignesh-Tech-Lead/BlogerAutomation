@@ -265,6 +265,8 @@ check "library lists Mataroa" 1 "$(echo "$LIB" | grep -c '"id":"mataroa"')"
 check "Mataroa is its own protocol" "mataroa" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="mataroa").protocol')"
 check "Mataroa authenticates with a bearer token" "bearer" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="mataroa").api.auth')"
 check "Mataroa points at its API docs" "https://mataroa.blog/api/docs/" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="mataroa").docs')"
+check "every library entry names its logo" "$(echo "$LIB" | jget 'j.applications.length')" "$(echo "$LIB" | jget 'j.applications.filter(a=>typeof a.logo==="string"&&a.logo.startsWith("https://")).length')"
+check "the picker has a logo, name and description for each entry" 1 "$(echo "$LIB" | jget 'j.applications.every(a=>a.name&&a.description&&a.logo)?1:0')"
 
 # A key is proven against the application before it is stored. FOREM_TEST_URL points
 # at a local stand-in for the instance (scripts/fake-forem.mjs); without it the

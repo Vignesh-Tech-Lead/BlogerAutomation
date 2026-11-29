@@ -642,10 +642,12 @@ api.get(
     "/library",
     asyncRoute(async (_req, res) => {
         res.json({
-            applications: APPLICATION_LIBRARY.map(({ id, name, url, docs, description, protocol, api }) => ({
+            // Logo included: the picker and the linked list both show it.
+            applications: APPLICATION_LIBRARY.map(({ id, name, url, logo, docs, description, protocol, api }) => ({
                 id,
                 name,
                 url,
+                logo: logo ?? null,
                 docs,
                 description,
                 protocol,
