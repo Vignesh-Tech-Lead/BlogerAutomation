@@ -1,5 +1,5 @@
 import { sql, nowIso } from "./db.js";
-import { DEFAULT_API_SETTINGS, logActivity } from "./policy.js";
+import { DEFAULT_PUBLISH_SETTINGS, logActivity } from "./policy.js";
 import { authError } from "./supabase-auth.js";
 
 /**
@@ -57,14 +57,14 @@ export async function linkWorkspace(authUser) {
 
     await sql`
         INSERT INTO publish_settings (user_id, recycle_period_days, auto_recycle_enabled, grace_period_days, updated_at)
-        VALUES (${user.id}, ${DEFAULT_API_SETTINGS.recycle_period_days}, ${DEFAULT_API_SETTINGS.auto_recycle_enabled},
-                ${DEFAULT_API_SETTINGS.grace_period_days}, ${now})
+        VALUES (${user.id}, ${DEFAULT_PUBLISH_SETTINGS.recycle_period_days}, ${DEFAULT_PUBLISH_SETTINGS.auto_recycle_enabled},
+                ${DEFAULT_PUBLISH_SETTINGS.grace_period_days}, ${now})
         ON CONFLICT (user_id) DO NOTHING`;
 
     await logActivity(
         user.id,
         "account",
-        `Workspace created with a ${DEFAULT_API_SETTINGS.recycle_period_days}-day recycle period.`,
+        `Workspace created with a ${DEFAULT_PUBLISH_SETTINGS.recycle_period_days}-day recycle period.`,
         null,
         now,
     );

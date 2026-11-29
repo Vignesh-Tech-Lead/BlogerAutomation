@@ -12,7 +12,7 @@ import {
     httpError,
     logActivity,
     logSettingsAudit,
-    normalizeApiSettings,
+    normalizePublishSettings,
     restampUnpublishDates,
     runRecycleSweep,
     savePublishSettings,
@@ -466,7 +466,7 @@ api.put(
     asyncRoute(async (req, res) => {
         const userId = req.user.id;
         const previous = await getPublishSettings(userId);
-        const settings = normalizeApiSettings(req.body || {});
+        const settings = normalizePublishSettings(req.body || {});
         const saved = await savePublishSettings(userId, settings);
 
         const restamped = await restampUnpublishDates(userId, settings.recycle_period_days);

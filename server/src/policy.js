@@ -21,11 +21,12 @@ const DAY = 24 * 60 * 60 * 1000;
 export const API_KEY_ROTATION_DAYS = 30;
 
 /** Defaults for the publishing policy (kept under the historical name). */
-export const DEFAULT_API_SETTINGS = {
+export const DEFAULT_PUBLISH_SETTINGS = {
     recycle_period_days: 30,
     auto_recycle_enabled: 1,
     grace_period_days: 3,
 };
+
 
 /**
  * The publishing policy: when a published post is recycled from its application.
@@ -33,9 +34,9 @@ export const DEFAULT_API_SETTINGS = {
  */
 export async function getPublishSettings(userId) {
     const rows = await sql`SELECT * FROM publish_settings WHERE user_id = ${userId} LIMIT 1`;
-    if (rows.length) return rows[0];
-    const legacy = await sql`SELECT recycle_period_days, auto_recycle_enabled, grace_period_days FROM api_settings WHERE user_id = ${userId} LIMIT 1`;
-    return { ...DEFAULT_API_SETTINGS, ...(legacy[0] ?? {}), updated_at: nowIso() };
+    // A workspace without a saved policy gets the defaults; the legacy columns
+    // are gone from api_settings, so they are never read here.
+    return rows[0] ?? { user_id: userId, ...DEFAULT_PUBLISH_SETTINGS, updated_at: nowIso() };
 }
 
 export async function savePublishSettings(userId, settings) {
@@ -61,7 +62,7 @@ export async function getApiSettings(userId) {
     };
 }
 
-export function normalizeApiSettings(input) {
+export function normalizePublishSettings(input) {
     const recycleDays = Number(input.recycle_period_days);
     if (!Number.isInteger(recycleDays) || recycleDays < 1 || recycleDays > 365) {
         throw httpError(400, "Recycle period must be a whole number of days between 1 and 365.");
