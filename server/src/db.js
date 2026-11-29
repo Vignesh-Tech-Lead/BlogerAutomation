@@ -256,6 +256,50 @@ export async function connectDatabase() {
     }
 }
 
+/**
+ * Opens a client as the project's privileged Postgres user, which owns the
+ * workspace tables. The schema bootstrap uses it only for the few statements that
+ * require table ownership (adding a column on an install that predates it).
+ *
+ * Enabled by SUPABASE_DB_OWNER_PASSWORD (the database password from
+ * Supabase → Database → Connection string). A pooler username carries the project
+ * ref, so that part is kept. Returns null when unavailable — callers then degrade
+ * to a warning instead of failing the request.
+ */
+let ownerClient;
+export async function connectAsOwner() {
+    if (ownerClient !== undefined) return ownerClient;
+    ownerClient = null;
+
+    const password = process.env.SUPABASE_DB_OWNER_PASSWORD;
+    if (!password || !connectionString) return null;
+
+    try {
+        // Swap the credentials in place, so this works for both a pooler URL and
+        // a unix-socket URL ("postgres:///db?host=/tmp"), which new URL() rejects.
+        const current = describeConnection(activeTarget);
+        const suffix = current?.user?.includes(".") ? current.user.slice(current.user.indexOf(".")) : "";
+        const schemeEnd = activeTarget.indexOf("://");
+        if (schemeEnd < 0) return null;
+        const head = activeTarget.slice(0, schemeEnd + 3);
+        const tail = activeTarget.slice(schemeEnd + 3);
+        const slash = tail.indexOf("/");
+        const authority = slash === -1 ? tail : tail.slice(0, slash);
+        const rest = slash === -1 ? "" : tail.slice(slash);
+        const at = authority.lastIndexOf("@");
+        const hostPart = at === -1 ? authority : authority.slice(at + 1);
+        const ownerUrl = `${head}postgres${suffix}:${encodeURIComponent(password)}@${hostPart}${rest}`;
+
+        const client = createClient(ownerUrl);
+        await client`SELECT 1`;
+        ownerClient = client;
+        return ownerClient;
+    } catch (error) {
+        console.warn("[db] owner connection unavailable:", error.message);
+        return null;
+    }
+}
+
 /** Which connection the API is actually using, after any fallback (for /api/health). */
 export const activeConnection = () => describeConnection(activeTarget);
 

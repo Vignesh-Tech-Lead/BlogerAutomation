@@ -1,16 +1,38 @@
-import { sql } from "./db.js";
+import { connectAsOwner, sql } from "./db.js";
 
 /**
  * Runs a statement that only succeeds for the table owner. Supabase's SQL editor
  * creates tables as `postgres`, so the API role may legitimately not own them —
  * a missing patch-up column must not take the whole workspace down.
  */
-const optional = async (statement, run = sql) => {
+/**
+ * Runs DDL that only the table owner may execute. When this role is not the
+ * owner, the statement is retried on a connection opened as the project's
+ * privileged Postgres user (`postgres`), which owns every workspace table — so
+ * an install that predates a column heals itself instead of failing at sign-in.
+ * Statement text is static, never user input.
+ */
+const optional = async (statement) => {
     try {
-        await run.unsafe(statement);
+        await sql.unsafe(statement);
+        return true;
+    } catch (error) {
+        if (error.code !== "42501") throw error;
+    }
+
+    const owner = await connectAsOwner();
+    if (!owner) {
+        console.warn("[schema] needs the table owner to apply:", statement.trim().split("\n")[0]);
+        return false;
+    }
+    try {
+        await owner.unsafe(statement);
+        console.log("[schema] applied as the table owner:", statement.trim().split("\n")[0]);
+        return true;
     } catch (error) {
         if (error.code !== "42501") throw error;
         console.warn("[schema] skipped (not the owner):", statement.trim().split("\n")[0]);
+        return false;
     }
 };
 
@@ -28,7 +50,7 @@ export async function ensureSchema() {
     // email, password and account lifecycle; this table only stores what the app
     // needs. (password_hash is a legacy column from earlier releases: it is left
     // in place, nullable, so old installs roll forward, and is never read.)
-    await sql`
+    await optional(`
         CREATE TABLE IF NOT EXISTS users (
             id               SERIAL PRIMARY KEY,
             supabase_user_id UUID UNIQUE,
@@ -37,7 +59,7 @@ export async function ensureSchema() {
             password_hash    TEXT,
             created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
             last_login_at    TIMESTAMPTZ
-        )`;
+        )`);
 
     // Existing installs upgrade in place.
     await optional(`ALTER TABLE users ADD COLUMN IF NOT EXISTS supabase_user_id UUID`);
@@ -45,7 +67,7 @@ export async function ensureSchema() {
     await optional(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_supabase_id ON users(supabase_user_id)`);
 
     // Audit of invites sent through Supabase (the account itself lives there).
-    await sql`
+    await optional(`
         CREATE TABLE IF NOT EXISTS invites (
             id               TEXT PRIMARY KEY,
             email            TEXT NOT NULL,
@@ -53,29 +75,29 @@ export async function ensureSchema() {
             status           TEXT NOT NULL DEFAULT 'pending',
             invited_by       INTEGER REFERENCES users(id) ON DELETE SET NULL,
             invited_at       TIMESTAMPTZ NOT NULL DEFAULT now()
-        )`;
+        )`);
     await optional(`CREATE UNIQUE INDEX IF NOT EXISTS idx_invites_email ON invites(email)`);
 
-    await sql`
+    await optional(`
         CREATE TABLE IF NOT EXISTS sessions (
             token_hash     TEXT PRIMARY KEY,
             user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             supabase_token TEXT,
             created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
             expires_at     TIMESTAMPTZ NOT NULL
-        )`;
+        )`);
     await optional(`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS supabase_token TEXT`);
 
-    await sql`
+    await optional(`
         CREATE TABLE IF NOT EXISTS api_settings (
             user_id               INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
             recycle_period_days   INTEGER NOT NULL DEFAULT 30,
             auto_recycle_enabled  INTEGER NOT NULL DEFAULT 1,
             grace_period_days     INTEGER NOT NULL DEFAULT 3,
             updated_at            TIMESTAMPTZ NOT NULL DEFAULT now()
-        )`;
+        )`);
 
-    await sql`
+    await optional(`
         CREATE TABLE IF NOT EXISTS api_keys (
             id          TEXT PRIMARY KEY,
             user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -86,9 +108,9 @@ export async function ensureSchema() {
             created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
             expires_at  TIMESTAMPTZ NOT NULL,
             revoked_at  TIMESTAMPTZ
-        )`;
+        )`);
 
-    await sql`
+    await optional(`
         CREATE TABLE IF NOT EXISTS mcp_servers (
             id           TEXT PRIMARY KEY,
             user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -99,9 +121,9 @@ export async function ensureSchema() {
             enabled      INTEGER NOT NULL DEFAULT 1,
             created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
             last_ping_at TIMESTAMPTZ
-        )`;
+        )`);
 
-    await sql`
+    await optional(`
         CREATE TABLE IF NOT EXISTS linked_applications (
             id           TEXT PRIMARY KEY,
             user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -110,9 +132,9 @@ export async function ensureSchema() {
             status       TEXT NOT NULL DEFAULT 'connected',
             auto_publish INTEGER NOT NULL DEFAULT 1,
             created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
-        )`;
+        )`);
 
-    await sql`
+    await optional(`
         CREATE TABLE IF NOT EXISTS posts (
             id             TEXT PRIMARY KEY,
             user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -133,7 +155,7 @@ export async function ensureSchema() {
             unpublish_at   TIMESTAMPTZ,
             recycled_at    TIMESTAMPTZ,
             sync_platforms TEXT NOT NULL DEFAULT ''
-        )`;
+        )`);
 
     await optional(`CREATE INDEX IF NOT EXISTS idx_posts_user ON posts(user_id)`);
     await optional(`CREATE INDEX IF NOT EXISTS idx_posts_status ON posts(user_id, status)`);
@@ -142,7 +164,7 @@ export async function ensureSchema() {
     await optional(`DROP INDEX IF EXISTS idx_posts_user_slug`);
     await optional(`CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_published_slug ON posts(user_id, slug) WHERE status = 'published'`);
 
-    await sql`
+    await optional(`
         CREATE TABLE IF NOT EXISTS activity (
             id         SERIAL PRIMARY KEY,
             user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -150,17 +172,17 @@ export async function ensureSchema() {
             message    TEXT NOT NULL,
             post_id    TEXT,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-        )`;
+        )`);
     await optional(`CREATE INDEX IF NOT EXISTS idx_activity_user ON activity(user_id, created_at DESC)`);
 
-    await sql`
+    await optional(`
         CREATE TABLE IF NOT EXISTS settings_audit (
             id         SERIAL PRIMARY KEY,
             user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             section    TEXT NOT NULL,
             summary    TEXT NOT NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-        )`;
+        )`);
 
     const tables = [
         "users",
@@ -174,6 +196,11 @@ export async function ensureSchema() {
         "activity",
         "settings_audit",
     ];
+
+    // Tables created above may have been created by the owner connection (when
+    // this role does not own them), so re-apply the API role's privileges now —
+    // otherwise reads succeed but writes fail with 42501 on the new tables.
+    await syncGrants();
 
     // Supabase exposes the public schema over PostgREST with the anon key, so
     // every workspace table must deny anon/authenticated access: all reads and
@@ -227,6 +254,33 @@ export async function ensureSchema() {
                 END IF;
             END LOOP;
         END $$`);
+}
+
+/**
+ * Grants the API role its table/sequence privileges, running as the owner when
+ * this role is not one. Silent no-op without an owner connection, because the
+ * role then owns the tables and already has everything it needs.
+ */
+async function syncGrants() {
+    const owner = await connectAsOwner();
+    if (!owner) return;
+    const [{ current_user: role }] = await owner`SELECT current_user`;
+    if (!role) return;
+    // Identifiers come from the catalogue, not from a request.
+    const ident = `"${String(role).replace(/"/g, '""')}"`;
+    for (const statement of [
+        `GRANT USAGE, CREATE ON SCHEMA public TO ${ident}`,
+        `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${ident}`,
+        `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${ident}`,
+        `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${ident}`,
+        `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ${ident}`,
+    ]) {
+        try {
+            await owner.unsafe(statement);
+        } catch (error) {
+            console.warn("[schema] grant skipped:", statement.slice(0, 60), error.message);
+        }
+    }
 }
 
 /**

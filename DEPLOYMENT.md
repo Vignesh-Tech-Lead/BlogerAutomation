@@ -89,6 +89,7 @@ in the UI is something a real signed-in person created.
    | `SUPABASE_DB_USER` | `blogflow_app.<project-ref>` |
    | `SUPABASE_DB_PASSWORD` | the role password (mark it **sensitive**) |
    | `SUPABASE_DB_HOST` | `aws-1-<region>.pooler.supabase.com` |
+   | `SUPABASE_DB_OWNER_PASSWORD` *(optional)* | the password from Supabase → Database → Connection string |
    | `DATABASE_URL` | *(alternative)* a complete pooler URI |
    | `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
    | `SUPABASE_PUBLISHABLE_KEY` | API Keys, **publishable** (`sb_publishable_…`) |
@@ -196,6 +197,7 @@ schema) and reports how many accounts exist.
 | --- | --- | --- |
 | `503` · `"Database is not configured."` · `missing: "SUPABASE_DB_PASSWORD"` | A setting is absent; the API never tried to connect. The `missing` field names it. | Add that variable in Vercel → Settings → Environment Variables, then **redeploy** (env changes need a new deployment). |
 | `503` · `"Database unavailable."` · `detail: "RLS_BLOCKED"` | Row level security hides every table from the API role. | Run `supabase/migrations/*_app_role_rls.sql` in the SQL editor, then redeploy. The `tables` field lists what is blocked. |
+| `503` · `"Database unavailable."` · `detail: "42703"` | A column the API writes is missing (schema drift from an older install). | Apply `supabase/migrations/20261129210000_repair_drifted_columns.sql`, or set `SUPABASE_DB_OWNER_PASSWORD` so the bootstrap adds it on the next boot. `reason` names the column and table. |
 | `503` · `"Database unavailable."` · `detail: "42501"` | The role lacks a privilege (usually a missing sequence grant). | Apply the same migration; `reason` names the object. |
 | `503` · `"Database unavailable."` · `detail: "28P01"` | Postgres rejected the credentials. | Re-copy the password from Supabase → Database → Connection string, or reset the role password and update the variable. |
 | `503` · `detail: "ENOTFOUND"` / `"ETIMEDOUT"` | The pooler host is wrong or the project is paused. | Check `SUPABASE_DB_HOST` and the project's status. |

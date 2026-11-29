@@ -243,11 +243,6 @@ authRouter.post(
     }),
 );
 
-// Anything else under /api/auth is a genuinely unknown route. Without this the
-// request would fall through to the authenticated router and report a misleading
-// 401 instead of 404.
-authRouter.use((req, res) => res.status(404).json({ error: `No route for ${req.method} /api/auth${req.path}` }));
-
 /** Setup diagnostics for the login screen (never returns key values). */
 authRouter.get(
     "/health",
@@ -255,3 +250,6 @@ authRouter.get(
         res.json(await authHealth());
     }),
 );
+
+// Must stay last: /health was shadowed by this when it came before it.
+authRouter.use((req, res) => res.status(404).json({ error: `No route for ${req.method} /api/auth${req.path}` }));
