@@ -163,13 +163,18 @@ GET  /overview
 GET/POST /posts · GET/PUT/DELETE /posts/:id
 POST /posts/:id/publish · /recycle · /restore
 GET/PATCH/POST/DELETE /linked-apps[/:id]
-GET/PUT  /settings/api · GET /settings/api/preview?days=N
+GET/PUT  /settings/publish · GET /settings/publish/preview?days=N   (publishing policy)
+GET  /settings/endpoint                                            (hosting + MCP URL)
 GET/POST /settings/api-keys · POST /settings/api-keys/:id/rotate · DELETE /settings/api-keys/:id
 GET/POST /settings/mcp · PATCH/DELETE /settings/mcp/:id · POST /settings/mcp/:id/ping
 GET  /activity
 ```
 
-Authenticate machine-to-machine calls with `x-api-key: bf_live_…` (keys are stored hashed, expire with the recycle period and can be rotated or revoked).
+Authenticate machine-to-machine calls with `x-api-key: bf_live_…` (keys are stored hashed, rotate on a fixed 30-day window and can be revoked).
+
+The recycle period is a **publishing rule**: it decides how long a post stays live on the application it was published to, so it lives under Publishing (`publish_settings`) and never with the API keys. MCP clients connect to the hosted workspace at `GET /settings/endpoint` → `https://blogflow-automation.vercel.app/api/mcp`.
+
+`supabase/migrations/20261129230000_publish_settings.sql` creates `publish_settings`, copies any existing policy from the legacy `api_settings` columns, then drops those columns from `api_settings`. It is idempotent; the API also applies it on boot when it owns the tables.
 
 ## Security notes
 
