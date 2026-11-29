@@ -113,13 +113,36 @@ MC=$(curl -s -b /tmp/u.txt -X POST $B/settings/mcp -H "$J" -d '{"name":"Test ser
 check "mcp ping" ok "$(curl -s -b /tmp/u.txt -X POST $B/settings/mcp/$MC/ping | jget 'j.server.last_ping_at?"ok":"bad"')"
 curl -s -b /tmp/u.txt -X DELETE $B/settings/mcp/$MC > /dev/null
 
-echo "== 15. Linked app connect/disconnect"
-LA=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps -H "$J" -d '{"name":"Company blog","url":"https://blog.example.com","api_key":"smoke_test_key_123"}' | jget 'j.app.id')
-LINKED=$(curl -s -b /tmp/u.txt $B/linked-apps)
-check "linked app created" 1 "$(echo "$LINKED" | grep -c '"name":"Company blog"')"
-check "linked app keeps a masked key hint" 1 "$(echo "$LINKED" | grep -c '"api_key_hint":"')"
-check "api key never returned" 0 "$(echo "$LINKED" | grep -c smoke_test_key_123 || true)"
-curl -s -b /tmp/u.txt -X DELETE $B/linked-apps/$LA > /dev/null
+echo "== 15. Library: dev.to / Forem is configured by its API key"
+LIB=$(curl -s -b /tmp/u.txt $B/library)
+check "library lists Forem applications" 1 "$(echo "$LIB" | grep -c '"protocol":"forem"')"
+check "library tells the key header" 1 "$(echo "$LIB" | grep -c '"key_header":"api-key"')"
+check "library points at the Forem API" "https://developers.forem.com/api" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="devto").docs')"
+
+# A key is proven against the application before it is stored. FOREM_TEST_URL points
+# at a local stand-in for the instance (scripts/fake-forem.mjs); without it the
+# check still proves that an unreachable application is reported, never stored.
+FAKE=${FOREM_TEST_URL:-}
+if [ -n "$FAKE" ]; then
+  GOOD=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d "{\"library_id\":\"devto\",\"url\":\"$FAKE\",\"api_key\":\"forem-valid-key-123\"}")
+  check "a valid key is accepted" true "$(echo "$GOOD" | jget 'String(j.ok)')"
+  check "the test names the account" true "$(echo "$GOOD" | grep -c '@vignesh' | awk '{print ($1>0)?"true":"false"}')"
+  BAD=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d "{\"library_id\":\"devto\",\"url\":\"$FAKE\",\"api_key\":\"wrong-key-zzzzz\"}")
+  check "a rejected key is reported" false "$(echo "$BAD" | jget 'String(j.ok)')"
+  check "a rejected key is not stored" 400 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X POST $B/linked-apps/from-library -H "$J" -d "{\"library_id\":\"devto\",\"url\":\"$FAKE\",\"api_key\":\"wrong-key-zzzzz\"}")"
+  LA=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/from-library -H "$J" -d "{\"library_id\":\"devto\",\"url\":\"$FAKE\",\"api_key\":\"forem-valid-key-123\"}" | jget 'j.app.id')
+  LINKED=$(curl -s -b /tmp/u.txt $B/linked-apps)
+  check "library application added" 1 "$(echo "$LINKED" | grep -c '"library_id":"devto"')"
+  check "linked app keeps a masked key hint" 1 "$(echo "$LINKED" | grep -c '"api_key_hint":"')"
+  check "api key never returned" 0 "$(echo "$LINKED" | grep -c forem-valid-key-123 || true)"
+  check "saved connection tests with its stored key" true "$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/$LA/test | jget 'String(j.ok)')"
+  curl -s -b /tmp/u.txt -X DELETE $B/linked-apps/$LA > /dev/null
+else
+  check "test refuses a missing key" 400 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d '{"library_id":"devto"}')"
+  UNREACH=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d '{"library_id":"devto","url":"http://127.0.0.1:9","api_key":"forem-valid-key-123"}')
+  check "an unreachable application fails the test" false "$(echo "$UNREACH" | jget 'String(j.ok)')"
+  check "nothing is stored when the test fails" 0 "$(curl -s -b /tmp/u.txt $B/linked-apps | grep -c '"library_id":"devto"')"
+fi
 
 echo "== 16. Profile is editable, email comes from Supabase"
 check "profile update" "$TEST_EMAIL" "$(curl -s -b /tmp/u.txt -X PATCH $B/auth/profile -H "$J" -d '{"name":"Smoke Tester"}' | jget 'j.user.email')"

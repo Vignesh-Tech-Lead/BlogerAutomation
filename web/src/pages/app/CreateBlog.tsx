@@ -13,8 +13,6 @@ import { toast } from "sonner";
 import { RichTextEditor, type RichTextHandle } from "@/components/app/RichTextEditor";
 import { Card, PageHeader } from "@/components/app/ui";
 import { api } from "@/lib/api";
-import { coverGradients, coverKeys } from "@/lib/format";
-import { cx } from "@/utils/cx";
 
 const CATEGORIES = ["Growth", "Engineering", "Automation", "Analytics", "Strategy", "General"];
 
@@ -32,7 +30,6 @@ export const CreateBlog = () => {
     const [content, setContent] = useState("");
     const [category, setCategory] = useState("Growth");
     const [tags, setTags] = useState("");
-    const [cover, setCover] = useState("violet");
     const [saving, setSaving] = useState(false);
 
     // Opening the composer from a filtered list keeps the reader's context.
@@ -55,7 +52,6 @@ export const CreateBlog = () => {
                     .split(",")
                     .map((tag) => tag.trim())
                     .filter(Boolean) as never,
-                cover,
             });
             if (publish) {
                 const { post: published } = await api.publishPost(post.id);
@@ -90,7 +86,7 @@ export const CreateBlog = () => {
                 }
             />
 
-            <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", lg: "minmax(0, 1fr) 320px" }, alignItems: "start" }}>
+            <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", lg: "minmax(0, 1fr) 280px" }, alignItems: "start" }}>
                 {/* ---- Editor ---- */}
                 <Card>
                     <Box sx={{ px: 3, pt: 2.5, pb: 1.5, borderBottom: "1px solid", borderColor: "divider" }}>
@@ -134,27 +130,6 @@ export const CreateBlog = () => {
                                 helperText={undefined}
                             />
                         </Stack>
-                    </Card>
-
-                    <Card sx={{ p: 2.5 }}>
-                        <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1.5 }}>
-                            Cover
-                        </Typography>
-                        <div className="flex flex-wrap gap-2">
-                            {coverKeys.map((key) => (
-                                <button
-                                    key={key}
-                                    type="button"
-                                    aria-label={`Cover ${key}`}
-                                    onClick={() => setCover(key)}
-                                    className={cx(
-                                        "size-8 rounded-lg ring-2 ring-offset-2 transition",
-                                        coverGradients[key],
-                                        cover === key ? "ring-[#1f2933]" : "ring-transparent",
-                                    )}
-                                />
-                            ))}
-                        </div>
                     </Card>
                 </Stack>
             </Box>

@@ -162,7 +162,11 @@ GET/POST /auth/invites
 GET  /overview
 GET/POST /posts · GET/PUT/DELETE /posts/:id
 POST /posts/:id/publish · /recycle · /restore
-GET/PATCH/POST/DELETE /linked-apps[/:id]
+GET  /library                                              (Forem application catalogue)
+GET/POST /linked-apps · PATCH/DELETE /linked-apps/:id
+POST /linked-apps/test                                     (prove a key before saving)
+POST /linked-apps/from-library                             (add by API key alone)
+POST /linked-apps/:id/test                                 (reprove a stored key)
 GET/PUT  /settings/publish · GET /settings/publish/preview?days=N   (publishing policy)
 GET  /settings/endpoint                                            (hosting + MCP URL)
 GET/POST /settings/api-keys · POST /settings/api-keys/:id/rotate · DELETE /settings/api-keys/:id
@@ -173,6 +177,14 @@ GET  /activity
 Authenticate machine-to-machine calls with `x-api-key: bf_live_…` (keys are stored hashed, rotate on a fixed 30-day window and can be revoked).
 
 The recycle period is a **publishing rule**: it decides how long a post stays live on the application it was published to, so it lives under Publishing (`publish_settings`) and never with the API keys. MCP clients connect to the hosted workspace at `GET /settings/endpoint` → `https://blogflow-automation.vercel.app/api/mcp`.
+
+Linked applications come from the **library** (`server/src/library.js`): dev.to and any
+self-hosted Forem instance, configured by their API key alone. Calls follow
+<https://developers.forem.com/api> — the key travels in the `api-key` header, version 1
+needs `accept: application/vnd.forem.api-v1+json`, the key is proven with
+`GET /api/users/me` and an article is published with `POST /api/articles`. A key is tested
+before it is stored, and the stored key is encrypted (AES-256-GCM,
+`APP_SECRET`-derived) because publishing has to replay it; only the masked hint is returned.
 
 `supabase/migrations/20261129230000_publish_settings.sql` creates `publish_settings`, copies any existing policy from the legacy `api_settings` columns, then drops those columns from `api_settings`. It is idempotent; the API also applies it on boot when it owns the tables.
 

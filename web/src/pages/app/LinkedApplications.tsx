@@ -1,59 +1,171 @@
 import AddIcon from "@mui/icons-material/Add";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlined";
+import ErrorOutlineIcon from "@mui/icons-material/ErrorOutlineOutlined";
 import LinkIcon from "@mui/icons-material/Link";
-import SendIcon from "@mui/icons-material/Send";
+import OpenInNewIcon from "@mui/icons-material/OpenInNew";
+import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import CircularProgress from "@mui/material/CircularProgress";
-import Divider from "@mui/material/Divider";
-import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { Modal } from "@/components/app/Modal";
-import { Card, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
-import { api, type LinkedApp } from "@/lib/api";
+import { Card, CardGroup, CardHeader, PageHeader, SectionHeading, Skeleton, StatusPill } from "@/components/app/ui";
+import { api, type AppTest, type LibraryApplication, type LinkedApp } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 
-type Draft = { name: string; url: string; api_key: string };
+type Tab = "linked" | "library";
 
-const emptyDraft: Draft = { name: "", url: "", api_key: "" };
+const TABS: { key: Tab; label: string }[] = [
+    { key: "linked", label: "Linked applications" },
+    { key: "library", label: "Library" },
+];
+
+/** The saved key is write-only, so every form asks for it explicitly. */
+const TestResult = ({ test }: { test: AppTest | null }) =>
+    test ? (
+        <Box
+            sx={{
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 1,
+                borderLeft: "2px solid",
+                borderColor: test.ok ? "#1f2933" : "#b42318",
+                bgcolor: "#f9fafb",
+                px: 1.5,
+                py: 1,
+            }}
+        >
+            {test.ok ? <CheckCircleIcon sx={{ fontSize: 16, mt: 0.25 }} /> : <ErrorOutlineIcon sx={{ fontSize: 16, mt: 0.25, color: "#b42318" }} />}
+            <Box>
+                <Typography variant="body2" sx={{ fontWeight: 500 }}>
+                    {test.ok ? "Key accepted" : "Key rejected"}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                    {test.message}
+                </Typography>
+            </Box>
+        </Box>
+    ) : null;
 
 export const LinkedApplications = () => {
+    const [tab, setTab] = useState<Tab>("linked");
     const [apps, setApps] = useState<LinkedApp[] | null>(null);
-    const [connectOpen, setConnectOpen] = useState(false);
-    const [draft, setDraft] = useState<Draft>(emptyDraft);
+    const [library, setLibrary] = useState<LibraryApplication[]>([]);
+    const [busyId, setBusyId] = useState<string | null>(null);
+
+    // Library form: choose an entry, paste the key, prove it, then add.
+    const [addOpen, setAddOpen] = useState(false);
+    const [entryId, setEntryId] = useState("devto");
+    const [libraryKey, setLibraryKey] = useState("");
+    const [libraryUrl, setLibraryUrl] = useState("");
+    const [libraryTest, setLibraryTest] = useState<AppTest | null>(null);
+    const [testing, setTesting] = useState(false);
+
+    // Manual form.
+    const [manualOpen, setManualOpen] = useState(false);
+    const [draft, setDraft] = useState({ name: "", url: "", api_key: "" });
+    const [manualTest, setManualTest] = useState<AppTest | null>(null);
     const [saving, setSaving] = useState(false);
+
+    // Edit form.
     const [editing, setEditing] = useState<LinkedApp | null>(null);
-    const [editDraft, setEditDraft] = useState<Draft>(emptyDraft);
+    const [editDraft, setEditDraft] = useState({ name: "", url: "", api_key: "" });
 
     const load = () =>
-        api.linkedApps()
+        api
+            .linkedApps()
             .then(({ apps: list }) => setApps(list))
             .catch((error) => toast.error(error.message));
 
     useEffect(() => {
         load();
+        api
+            .library()
+            .then(({ applications }) => setLibrary(applications))
+            .catch(() => undefined);
     }, []);
 
-    const setField = (key: keyof Draft) => (event: React.ChangeEvent<HTMLInputElement>) =>
-        setDraft((current) => ({ ...current, [key]: event.target.value }));
+    const entry = useMemo(() => library.find((item) => item.id === entryId), [library, entryId]);
 
-    const setEditField = (key: keyof Draft) => (event: React.ChangeEvent<HTMLInputElement>) =>
-        setEditDraft((current) => ({ ...current, [key]: event.target.value }));
+    const openLibraryAdd = (id: string) => {
+        setEntryId(id);
+        setLibraryKey("");
+        setLibraryUrl("");
+        setLibraryTest(null);
+        setAddOpen(true);
+    };
 
-    const connect = async () => {
+    const testLibraryKey = async () => {
+        setTesting(true);
+        try {
+            const { test } = await api.testLinkedAppKey({
+                library_id: entryId,
+                url: libraryUrl.trim() || undefined,
+                api_key: libraryKey.trim(),
+            });
+            setLibraryTest(test);
+        } catch (error) {
+            setLibraryTest({
+                ok: false,
+                status: 0,
+                message: error instanceof Error ? error.message : "The test could not run.",
+            });
+        } finally {
+            setTesting(false);
+        }
+    };
+
+    const addFromLibrary = async () => {
+        setSaving(true);
+        try {
+            const { test } = await api.addLinkedAppFromLibrary({
+                library_id: entryId,
+                api_key: libraryKey.trim(),
+                url: libraryUrl.trim() || undefined,
+            });
+            toast.success(`Added. ${test.message}`);
+            setAddOpen(false);
+            setTab("linked");
+            load();
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Could not add the application.");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const testManual = async () => {
+        setTesting(true);
+        try {
+            const { test } = await api.testLinkedAppKey({ url: draft.url.trim(), api_key: draft.api_key.trim() });
+            setManualTest(test);
+        } catch (error) {
+            setManualTest({
+                ok: false,
+                status: 0,
+                message: error instanceof Error ? error.message : "The test could not run.",
+            });
+        } finally {
+            setTesting(false);
+        }
+    };
+
+    const addManual = async () => {
         setSaving(true);
         try {
             await api.addLinkedApp({ name: draft.name.trim(), url: draft.url.trim(), api_key: draft.api_key.trim() });
             toast.success(`${draft.name.trim()} added.`);
-            setDraft(emptyDraft);
-            setConnectOpen(false);
+            setDraft({ name: "", url: "", api_key: "" });
+            setManualTest(null);
+            setManualOpen(false);
             load();
         } catch (error) {
             toast.error(error instanceof Error ? error.message : "Could not add the application.");
@@ -66,10 +178,7 @@ export const LinkedApplications = () => {
         if (!editing) return;
         setSaving(true);
         try {
-            const body: Record<string, string> = {
-                name: editDraft.name.trim(),
-                url: editDraft.url.trim(),
-            };
+            const body: Record<string, string> = { name: editDraft.name.trim(), url: editDraft.url.trim() };
             if (editDraft.api_key.trim()) body.api_key = editDraft.api_key.trim();
             await api.updateLinkedApp(editing.id, body as Partial<LinkedApp>);
             toast.success(`${editDraft.name.trim()} updated.`);
@@ -79,6 +188,20 @@ export const LinkedApplications = () => {
             toast.error(error instanceof Error ? error.message : "Could not update the application.");
         } finally {
             setSaving(false);
+        }
+    };
+
+    const testSaved = async (app: LinkedApp) => {
+        setBusyId(app.id);
+        try {
+            const { test } = await api.testLinkedApp(app.id);
+            if (test.ok) toast.success(`${app.name}: ${test.message}`);
+            else toast.error(`${app.name}: ${test.message}`);
+            load();
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "The test could not run.");
+        } finally {
+            setBusyId(null);
         }
     };
 
@@ -107,114 +230,267 @@ export const LinkedApplications = () => {
     };
 
     return (
-        <Stack spacing={3}>
+        <Stack spacing={2}>
             <PageHeader
                 title="Linked applications"
                 actions={
-                    <Button
-                        variant="contained"
-                        startIcon={<AddIcon />}
-                        onClick={() => {
-                            setDraft(emptyDraft);
-                            setConnectOpen(true);
-                        }}
-                    >
-                        Add application
-                    </Button>
+                    <>
+                        <Button onClick={() => setManualOpen(true)}>Configure manually</Button>
+                        <Button variant="contained" startIcon={<AddIcon />} onClick={() => openLibraryAdd(entryId)}>
+                            Add from library
+                        </Button>
+                    </>
                 }
             />
 
-            {apps === null ? (
-                <Stack spacing={1.5}>
-                    {[0, 1].map((key) => (
-                        <Skeleton key={key} className="h-24" />
-                    ))}
-                </Stack>
-            ) : apps.length === 0 ? (
-                <Card sx={{ p: 6, textAlign: "center" }}>
-                    <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                        No applications yet
-                    </Typography>
-                    <Button variant="contained" sx={{ mt: 2 }} startIcon={<AddIcon />} onClick={() => setConnectOpen(true)}>
-                        Add application
+            <Box sx={{ display: "flex", gap: 0.5, borderBottom: "1px solid", borderColor: "divider" }}>
+                {TABS.map((item) => (
+                    <Button
+                        key={item.key}
+                        onClick={() => setTab(item.key)}
+                        disableRipple
+                        sx={{
+                            px: 1.5,
+                            py: 1.25,
+                            minHeight: 42,
+                            borderRadius: 0,
+                            color: tab === item.key ? "text.primary" : "text.secondary",
+                            borderBottom: "2px solid",
+                            borderColor: tab === item.key ? "primary.main" : "transparent",
+                        }}
+                    >
+                        {item.label}
                     </Button>
-                </Card>
-            ) : (
-                <Stack spacing={1.5}>
-                    {apps.map((app) => (
-                        <Card key={app.id} sx={{ p: 2.5 }}>
-                            <Box sx={{ display: "flex", alignItems: "flex-start", gap: 2, flexWrap: "wrap" }}>
-                                <Box sx={{ minWidth: 0, flex: 1 }}>
-                                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                                        <Typography variant="subtitle1" sx={{ fontWeight: 600 }} noWrap>
-                                            {app.name}
-                                        </Typography>
-                                        <StatusPill status={app.status} />
+                ))}
+            </Box>
+
+            {tab === "linked" ? (
+                apps === null ? (
+                    <Stack spacing={1}>
+                        {[0, 1].map((key) => (
+                            <Skeleton key={key} className="h-20" />
+                        ))}
+                    </Stack>
+                ) : apps.length === 0 ? (
+                    <Card sx={{ p: 6, textAlign: "center" }}>
+                        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                            Nothing linked yet
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                            Add dev.to or any Forem instance from the library with its API key.
+                        </Typography>
+                        <Button variant="contained" sx={{ mt: 2 }} startIcon={<AddIcon />} onClick={() => setTab("library")}>
+                            Open the library
+                        </Button>
+                    </Card>
+                ) : (
+                    <CardGroup>
+                        {apps.map((app) => (
+                            <Box key={app.id} sx={{ px: 2.5, py: 2 }}>
+                                <Box sx={{ display: "flex", alignItems: "flex-start", gap: 2, flexWrap: "wrap" }}>
+                                    <Box sx={{ minWidth: 0, flex: 1 }}>
+                                        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+                                            <Typography variant="subtitle1" sx={{ fontWeight: 600 }} noWrap>
+                                                {app.name}
+                                            </Typography>
+                                            <StatusPill status={app.status} />
+                                            {app.library_id ? (
+                                                <Typography variant="caption" color="text.secondary">
+                                                    library · {app.library_id}
+                                                </Typography>
+                                            ) : null}
+                                        </Box>
+
+                                        <Stack direction="row" spacing={1} sx={{ mt: 0.5, alignItems: "center", color: "text.secondary" }}>
+                                            <LinkIcon sx={{ fontSize: 15 }} />
+                                            <Link href={app.url} target="_blank" rel="noreferrer noopener" variant="body2" underline="hover" noWrap>
+                                                {app.url}
+                                            </Link>
+                                        </Stack>
+
+                                        <Box sx={{ display: "flex", flexWrap: "wrap", gap: { xs: 0.5, sm: 3 }, mt: 1 }}>
+                                            <Typography variant="caption" color="text.secondary">
+                                                API key <Box component="span" sx={{ fontFamily: "monospace" }}>{app.api_key_hint || "not stored"}</Box>
+                                            </Typography>
+                                            <Typography variant="caption" color="text.secondary">
+                                                Added {relativeTime(app.created_at)}
+                                            </Typography>
+                                            <Typography variant="caption" color={app.last_status === "ok" ? "text.secondary" : app.last_status === "error" ? "error" : "text.secondary"}>
+                                                {app.last_checked_at ? `${app.last_status === "ok" ? "Verified" : "Failed"} ${relativeTime(app.last_checked_at)}` : "Never tested"}
+                                                {app.last_message ? ` · ${app.last_message}` : ""}
+                                            </Typography>
+                                        </Box>
                                     </Box>
 
-                                    <Stack direction="row" spacing={1} sx={{ mt: 0.5, alignItems: "center", color: "text.secondary" }}>
-                                        <LinkIcon sx={{ fontSize: 15 }} />
-                                        <Link href={app.url} target="_blank" rel="noreferrer noopener" variant="body2" underline="hover" noWrap>
-                                            {app.url}
-                                        </Link>
-                                    </Stack>
-
-                                    <Stack direction={{ xs: "column", sm: "row" }} spacing={{ xs: 0.5, sm: 3 }} sx={{ mt: 1 }}>
-                                        <Typography variant="caption" color="text.secondary">
-                                            API key <Box component="span" sx={{ fontFamily: "monospace" }}>{app.api_key_hint || "not stored"}</Box>
-                                        </Typography>
-                                        <Typography variant="caption" color="text.secondary">
-                                            Added {relativeTime(app.created_at)}
-                                        </Typography>
+                                    <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
+                                        <Tooltip title={app.auto_publish ? "Auto-publish on" : "Auto-publish off"}>
+                                            <Button size="small" variant={app.auto_publish ? "contained" : "outlined"} onClick={() => toggleAutoPublish(app)}>
+                                                {app.auto_publish ? "Auto-publish" : "Paused"}
+                                            </Button>
+                                        </Tooltip>
+                                        <Tooltip title="Test this connection">
+                                            <span>
+                                                <Button
+                                                    size="small"
+                                                    startIcon={busyId === app.id ? <CircularProgress size={14} /> : <PlayArrowIcon />}
+                                                    onClick={() => testSaved(app)}
+                                                    disabled={busyId === app.id}
+                                                >
+                                                    Test
+                                                </Button>
+                                            </span>
+                                        </Tooltip>
+                                        <Button size="small" onClick={() => openEdit(app)}>
+                                            Edit
+                                        </Button>
+                                        <Tooltip title="Remove">
+                                            <Button size="small" color="error" onClick={() => remove(app)} aria-label={`Remove ${app.name}`}>
+                                                <DeleteOutlineIcon fontSize="small" />
+                                            </Button>
+                                        </Tooltip>
                                     </Stack>
                                 </Box>
-
-                                <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
-                                    <Tooltip title={app.auto_publish ? "Auto-publish on" : "Auto-publish off"}>
-                                        <Button size="small" variant={app.auto_publish ? "contained" : "outlined"} onClick={() => toggleAutoPublish(app)}>
-                                            {app.auto_publish ? "Auto-publish" : "Paused"}
-                                        </Button>
-                                    </Tooltip>
-                                    <Tooltip title="Send test post">
-                                        <IconButton size="small" onClick={() => toast.success(`Test post sent to ${app.name}.`)} aria-label={`Send test post to ${app.name}`}>
-                                            <SendIcon fontSize="small" />
-                                        </IconButton>
-                                    </Tooltip>
-                                    <Button size="small" onClick={() => openEdit(app)}>
-                                        Edit
-                                    </Button>
-                                    <Tooltip title="Remove">
-                                        <IconButton size="small" color="error" onClick={() => remove(app)} aria-label={`Remove ${app.name}`}>
-                                            <DeleteOutlineIcon fontSize="small" />
-                                        </IconButton>
-                                    </Tooltip>
-                                </Stack>
                             </Box>
-                        </Card>
-                    ))}
-                </Stack>
+                        ))}
+                    </CardGroup>
+                )
+            ) : (
+                <CardGroup>
+                    {library.length === 0 ? (
+                        <Box sx={{ px: 2.5, py: 6, textAlign: "center" }}>
+                            <Skeleton className="mx-auto h-6 w-48" />
+                        </Box>
+                    ) : (
+                        library.map((item) => (
+                            <Box key={item.id} sx={{ display: "flex", alignItems: "flex-start", gap: 2, px: 2.5, py: 2, flexWrap: "wrap" }}>
+                                <Box sx={{ minWidth: 0, flex: 1 }}>
+                                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                                        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                                            {item.name}
+                                        </Typography>
+                                        <Typography variant="caption" color="text.secondary">
+                                            {item.protocol.toUpperCase()}
+                                        </Typography>
+                                    </Box>
+                                    <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, maxWidth: 640 }}>
+                                        {item.description}
+                                    </Typography>
+                                    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2, mt: 1 }}>
+                                        <Link href={item.url} target="_blank" rel="noreferrer noopener" variant="caption" underline="hover">
+                                            {item.url}
+                                        </Link>
+                                        <Link href={item.docs} target="_blank" rel="noreferrer noopener" variant="caption" underline="hover">
+                                            API reference <OpenInNewIcon sx={{ fontSize: 12, ml: 0.25 }} />
+                                        </Link>
+                                        <Typography variant="caption" color="text.secondary">
+                                            key header <Box component="span" sx={{ fontFamily: "monospace" }}>{item.api.key_header}</Box>
+                                        </Typography>
+                                    </Box>
+                                </Box>
+                                <Button variant="contained" size="small" startIcon={<AddIcon />} onClick={() => openLibraryAdd(item.id)}>
+                                    Add with API key
+                                </Button>
+                            </Box>
+                        ))
+                    )}
+                </CardGroup>
             )}
 
+            {/* ---- Add from the library ---- */}
             <Modal
-                isOpen={connectOpen}
-                onClose={() => setConnectOpen(false)}
-                title="Add application"
+                isOpen={addOpen}
+                onClose={() => setAddOpen(false)}
+                title={`Add ${entry?.name ?? "application"}`}
                 footer={
                     <>
-                        <Button onClick={() => setConnectOpen(false)}>Cancel</Button>
-                        <Button variant="contained" onClick={connect} disabled={saving || !draft.name.trim() || !draft.url.trim() || !draft.api_key.trim()}>
+                        <Button onClick={() => setAddOpen(false)}>Cancel</Button>
+                        <Button onClick={testLibraryKey} disabled={testing || !libraryKey.trim()} startIcon={<PlayArrowIcon />}>
+                            {testing ? <CircularProgress size={16} /> : "Test key"}
+                        </Button>
+                        <Button
+                            variant="contained"
+                            onClick={addFromLibrary}
+                            disabled={saving || !libraryKey.trim() || !libraryTest?.ok}
+                        >
                             {saving ? <CircularProgress size={16} color="inherit" /> : "Add application"}
                         </Button>
                     </>
                 }
             >
                 <Stack spacing={2}>
-                    <TextField label="Application name" value={draft.name} onChange={setField("name")} placeholder="Company blog" required />
-                    <TextField label="URL" value={draft.url} onChange={setField("url")} placeholder="https://blog.example.com" type="url" required />
-                    <TextField label="API key" value={draft.api_key} onChange={setField("api_key")} placeholder="Paste the key" type="password" required />
+                    <Typography variant="body2" color="text.secondary">
+                        Paste the API key from {entry?.name ?? "the application"}. The key is checked against the API before
+                        anything is saved — {entry?.api.verify.method ?? "GET"} {entry?.api.verify.path ?? "/api/users/me"}.
+                    </Typography>
+                    <TextField
+                        label="API key"
+                        value={libraryKey}
+                        onChange={(event) => {
+                            setLibraryKey(event.target.value);
+                            setLibraryTest(null);
+                        }}
+                        type="password"
+                        placeholder="Paste the key"
+                        required
+                    />
+                    <TextField
+                        label="Instance URL"
+                        value={libraryUrl}
+                        onChange={(event) => {
+                            setLibraryUrl(event.target.value);
+                            setLibraryTest(null);
+                        }}
+                        placeholder={entry?.url ?? "https://dev.to"}
+                        helperText="Leave blank for the default address; set it for a self-hosted instance."
+                    />
+                    <TestResult test={libraryTest} />
                 </Stack>
             </Modal>
 
+            {/* ---- Configure by hand ---- */}
+            <Modal
+                isOpen={manualOpen}
+                onClose={() => setManualOpen(false)}
+                title="Configure an application"
+                footer={
+                    <>
+                        <Button onClick={() => setManualOpen(false)}>Cancel</Button>
+                        <Button
+                            onClick={testManual}
+                            disabled={testing || !draft.url.trim() || !draft.api_key.trim()}
+                            startIcon={<PlayArrowIcon />}
+                        >
+                            {testing ? <CircularProgress size={16} /> : "Test key"}
+                        </Button>
+                        <Button
+                            variant="contained"
+                            onClick={addManual}
+                            disabled={saving || !draft.name.trim() || !draft.url.trim() || !draft.api_key.trim() || !manualTest?.ok}
+                        >
+                            {saving ? <CircularProgress size={16} color="inherit" /> : "Add application"}
+                        </Button>
+                    </>
+                }
+            >
+                <Stack spacing={2}>
+                    <TextField label="Application name" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="Company blog" required />
+                    <TextField label="URL" value={draft.url} onChange={(event) => setDraft({ ...draft, url: event.target.value })} placeholder="https://dev.to" type="url" required />
+                    <TextField
+                        label="API key"
+                        value={draft.api_key}
+                        onChange={(event) => {
+                            setDraft({ ...draft, api_key: event.target.value });
+                            setManualTest(null);
+                        }}
+                        placeholder="Paste the key"
+                        type="password"
+                        required
+                    />
+                    <TestResult test={manualTest} />
+                </Stack>
+            </Modal>
+
+            {/* ---- Edit ---- */}
             <Modal
                 isOpen={Boolean(editing)}
                 onClose={() => setEditing(null)}
@@ -229,17 +505,37 @@ export const LinkedApplications = () => {
                 }
             >
                 <Stack spacing={2}>
-                    <TextField label="Application name" value={editDraft.name} onChange={setEditField("name")} required />
-                    <TextField label="URL" value={editDraft.url} onChange={setEditField("url")} type="url" required />
+                    <TextField label="Application name" value={editDraft.name} onChange={(event) => setEditDraft({ ...editDraft, name: event.target.value })} required />
+                    <TextField label="URL" value={editDraft.url} onChange={(event) => setEditDraft({ ...editDraft, url: event.target.value })} type="url" required />
                     <TextField
                         label="API key"
                         value={editDraft.api_key}
-                        onChange={setEditField("api_key")}
+                        onChange={(event) => setEditDraft({ ...editDraft, api_key: event.target.value })}
                         type="password"
                         placeholder={editing?.api_key_hint ? `Leave blank to keep ${editing.api_key_hint}` : "Paste the key"}
+                        helperText="A new key is tested against the application before it replaces the stored one."
                     />
+                    {editing?.last_message ? (
+                        <Typography variant="caption" color="text.secondary">
+                            Last check: {editing.last_status === "ok" ? "verified" : "failed"} · {editing.last_message}
+                        </Typography>
+                    ) : null}
                 </Stack>
             </Modal>
+
+            <Card>
+                <CardHeader title="How a key is used" />
+                <Box sx={{ px: 2.5, py: 2 }}>
+                    <SectionHeading title="Forem API" />
+                    <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                        Applications speak the Forem API: calls send the key in the <Box component="span" sx={{ fontFamily: "monospace" }}>api-key</Box> header and
+                        accept <Box component="span" sx={{ fontFamily: "monospace" }}>application/vnd.forem.api-v1+json</Box>. Testing calls{" "}
+                        <Box component="span" sx={{ fontFamily: "monospace" }}>GET /api/users/me</Box>; publishing posts an article to{" "}
+                        <Box component="span" sx={{ fontFamily: "monospace" }}>POST /api/articles</Box>. The key is stored encrypted, shown only as its last four
+                        characters, and never returned to the browser.
+                    </Typography>
+                </Box>
+            </Card>
         </Stack>
     );
 };

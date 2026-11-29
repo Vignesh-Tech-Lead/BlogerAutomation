@@ -1,6 +1,8 @@
 import express from "express";
 import { sql, nowIso } from "./db.js";
-import { addDays, createApiSecret, newId, sha256 } from "./security.js";
+import { addDays, createApiSecret, encryptCredential, newId, sha256 } from "./security.js";
+import { APPLICATION_LIBRARY, FOREM_ACCEPT, libraryEntry } from "./library.js";
+import { appApiForKey, normaliseBaseUrl, testApplication } from "./forem.js";
 import {
     API_KEY_ROTATION_DAYS,
     annotateKey,
@@ -303,66 +305,62 @@ api.delete(
 
 /* ------------------------------------------------------------------ *
  *  Linked applications
+ * ------------------------------------------------------------------ *
+ *  An application is added from the library (dev.to / Forem) by its API key
+ *  alone, or configured by hand with a name, URL and key. The key is kept
+ *  encrypted because publishing has to replay it to the remote application; only
+ *  a masked hint is ever returned. Every application can be tested, and a key is
+ *  proven before it is stored.
  * ------------------------------------------------------------------ */
 
-/**
- * Linked applications are configured by hand: a name, the application's URL and
- * the API key it accepts. There is no catalogue of suggested platforms, and the
- * key is write-only — it is stored hashed and only a masked hint is returned.
- */
+const APP_COLUMNS = `id, user_id, name, url, library_id, api, api_key_hint, status, auto_publish,
+    last_checked_at, last_status, last_message, created_at`;
+
+/** The library catalogue, minus anything the browser does not need. */
+api.get(
+    "/library",
+    asyncRoute(async (_req, res) => {
+        res.json({
+            applications: APPLICATION_LIBRARY.map(({ id, name, url, docs, description, protocol, api }) => ({
+                id,
+                name,
+                url,
+                docs,
+                description,
+                protocol,
+                api,
+            })),
+        });
+    }),
+);
+
+const appForUser = async (userId, id) => {
+    const rows = await sql`SELECT * FROM linked_applications WHERE user_id = ${userId} AND id = ${id} LIMIT 1`;
+    if (!rows.length) throw httpError(404, "That application is not linked.");
+    return rows[0];
+};
+
+/** Validate a bare API key against an application before anything is saved. */
+const proveKey = async ({ url, apiKey, api }) => {
+    if (!apiKey) throw httpError(400, "Enter the API key for this application.");
+    if (apiKey.length < 8) throw httpError(400, "That API key is too short to be valid.");
+    const result = await testApplication({ url, apiKey, api });
+    if (!result.ok) throw httpError(400, result.message);
+    return result;
+};
+
 api.get(
     "/linked-apps",
     asyncRoute(async (req, res) => {
-        const apps = await sql`
-            SELECT id, user_id, name, url, api_key_hint, status, auto_publish, created_at
-            FROM linked_applications
-            WHERE user_id = ${req.user.id}
-            ORDER BY created_at ASC`;
+        const apps = await sql.unsafe(
+            `SELECT ${APP_COLUMNS} FROM linked_applications WHERE user_id = $1 ORDER BY created_at ASC`,
+            [req.user.id],
+        );
         res.json({ apps });
     }),
 );
 
-api.patch(
-    "/linked-apps/:id",
-    asyncRoute(async (req, res) => {
-        const userId = req.user.id;
-        const rows = await sql`SELECT * FROM linked_applications WHERE user_id = ${userId} AND id = ${req.params.id} LIMIT 1`;
-        const app = rows[0];
-        if (!app) throw httpError(404, "That application is not linked.");
-
-        const name = req.body.name == null ? app.name : String(req.body.name).trim();
-        if (!name || name.length > 80) throw httpError(400, "Enter the application name.");
-
-        let url = app.url;
-        if (req.body.url != null) {
-            try {
-                url = new URL(String(req.body.url).trim()).toString();
-            } catch {
-                throw httpError(400, "Enter a valid URL, for example https://app.example.com.");
-            }
-        }
-
-        const status = req.body.status ?? app.status;
-        const autoPublish = req.body.auto_publish == null ? app.auto_publish : req.body.auto_publish ? 1 : 0;
-
-        // A new key replaces the stored hash; leaving the field out keeps the old one.
-        const newKey = String(req.body.api_key || "").trim();
-        const keyHash = newKey ? sha256(newKey) : app.api_key_hash;
-        const keyHint = newKey ? `••••${newKey.slice(-4)}` : app.api_key_hint;
-
-        await sql`
-            UPDATE linked_applications
-            SET name = ${name}, url = ${url}, status = ${status}, auto_publish = ${autoPublish},
-                api_key_hash = ${keyHash}, api_key_hint = ${keyHint}
-            WHERE id = ${app.id}`;
-        await logActivity(userId, "linked", `${name} updated.`);
-        const [updated] = await sql`
-            SELECT id, user_id, name, url, api_key_hint, status, auto_publish, created_at
-            FROM linked_applications WHERE id = ${app.id}`;
-        res.json({ app: updated });
-    }),
-);
-
+/** Configure an application by hand: name, URL, key — proven before it is stored. */
 api.post(
     "/linked-apps",
     asyncRoute(async (req, res) => {
@@ -379,19 +377,132 @@ api.post(
             throw httpError(400, "Enter a valid URL, for example https://app.example.com.");
         }
         if (!["http:", "https:"].includes(url.protocol)) throw httpError(400, "The URL must start with http:// or https://.");
-        if (!apiKey || apiKey.length < 8) throw httpError(400, "Enter the API key for this application.");
+
+        const entry = libraryEntry(req.body?.library_id);
+        const api = entry?.api ?? req.body?.api ?? { accept: FOREM_ACCEPT, key_header: "api-key" };
+        const checked = await proveKey({ url: normaliseBaseUrl(url.toString()), apiKey, api });
 
         const id = newId("app");
-        // Only a masked hint is ever readable again; the key itself is hashed.
         const hint = `••••${apiKey.slice(-4)}`;
         await sql`
-            INSERT INTO linked_applications (id, user_id, name, url, api_key_hash, api_key_hint, status, auto_publish, created_at)
-            VALUES (${id}, ${userId}, ${name}, ${url.toString()}, ${sha256(apiKey)}, ${hint}, ${"connected"}, 1, ${nowIso()})`;
+            INSERT INTO linked_applications (id, user_id, name, url, library_id, api, api_key_hash, api_key_encrypted,
+                api_key_hint, status, auto_publish, last_checked_at, last_status, last_message, created_at)
+            VALUES (${id}, ${userId}, ${name}, ${normaliseBaseUrl(url.toString())}, ${entry?.id ?? ""}, ${JSON.stringify(api)},
+                ${sha256(apiKey)}, ${encryptCredential(apiKey)}, ${hint}, ${"connected"}, 1, ${nowIso()},
+                ${checked.ok ? "ok" : "error"}, ${checked.message}, ${nowIso()})`;
         await logActivity(userId, "linked", `Connected ${name}.`);
-        const [app] = await sql`
-            SELECT id, user_id, name, url, api_key_hint, status, auto_publish, created_at
-            FROM linked_applications WHERE id = ${id}`;
-        res.status(201).json({ app });
+        const [app] = await sql.unsafe(`SELECT ${APP_COLUMNS} FROM linked_applications WHERE id = $1`, [id]);
+        res.status(201).json({ app, test: checked });
+    }),
+);
+
+/** Add an application from the library: pick the entry, paste the key. */
+api.post(
+    "/linked-apps/from-library",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const entry = libraryEntry(req.body?.library_id);
+        if (!entry) throw httpError(400, "Choose an application from the library.");
+        const apiKey = String(req.body?.api_key || "").trim();
+        const url = req.body?.url ? normaliseBaseUrl(String(req.body.url)) : entry.url;
+
+        const checked = await proveKey({ url, apiKey, api: entry.api });
+
+        const id = newId("app");
+        const hint = `••••${apiKey.slice(-4)}`;
+        await sql`
+            INSERT INTO linked_applications (id, user_id, name, url, library_id, api, api_key_hash, api_key_encrypted,
+                api_key_hint, status, auto_publish, last_checked_at, last_status, last_message, created_at)
+            VALUES (${id}, ${userId}, ${entry.name}, ${url}, ${entry.id}, ${JSON.stringify(entry.api)},
+                ${sha256(apiKey)}, ${encryptCredential(apiKey)}, ${hint}, ${"connected"}, 1, ${nowIso()},
+                ${checked.ok ? "ok" : "error"}, ${checked.message}, ${nowIso()})`;
+        await logActivity(userId, "linked", `Connected ${entry.name} as ${checked.username ? `@${checked.username}` : "the account"}.`);
+        const [app] = await sql.unsafe(`SELECT ${APP_COLUMNS} FROM linked_applications WHERE id = $1`, [id]);
+        res.status(201).json({ app, test: checked });
+    }),
+);
+
+/** Test a saved application with its stored key. */
+api.post(
+    "/linked-apps/:id/test",
+    asyncRoute(async (req, res) => {
+        const app = await appForUser(req.user.id, req.params.id);
+        const { api, apiKey } = appApiForKey(app);
+        const result = await testApplication({ url: app.url, apiKey, api });
+
+        await sql`
+            UPDATE linked_applications
+            SET last_checked_at = ${nowIso()}, last_status = ${result.ok ? "ok" : "error"},
+                last_message = ${result.message}, status = ${result.ok ? "connected" : "attention"}
+            WHERE id = ${app.id}`;
+        const [updated] = await sql.unsafe(`SELECT ${APP_COLUMNS} FROM linked_applications WHERE id = $1`, [app.id]);
+        res.json({ ok: result.ok, test: result, app: updated });
+    }),
+);
+
+/** Test a key that has not been saved yet — the pre-save check in the form. */
+api.post(
+    "/linked-apps/test",
+    asyncRoute(async (req, res) => {
+        const entry = libraryEntry(req.body?.library_id);
+        const apiKey = String(req.body?.api_key || "").trim();
+        const rawUrl = String(req.body?.url || "").trim();
+        if (!entry && !rawUrl) throw httpError(400, "Choose a library application or enter a URL.");
+        if (!apiKey) throw httpError(400, "Enter the API key for this application.");
+        let url = entry?.url ?? "";
+        if (rawUrl) {
+            try {
+                url = normaliseBaseUrl(rawUrl);
+            } catch {
+                throw httpError(400, "Enter a valid URL, for example https://dev.to.");
+            }
+        }
+        const api = entry?.api ?? req.body?.api ?? { accept: FOREM_ACCEPT, key_header: "api-key" };
+        const result = await testApplication({ url, apiKey, api });
+        // A failed test is a normal answer here, not an error: the form shows it.
+        res.json({ ok: result.ok, test: result });
+    }),
+);
+
+api.patch(
+    "/linked-apps/:id",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const app = await appForUser(userId, req.params.id);
+
+        const name = req.body.name == null ? app.name : String(req.body.name).trim();
+        if (!name || name.length > 80) throw httpError(400, "Enter the application name.");
+
+        let url = app.url;
+        if (req.body.url != null) {
+            try {
+                url = new URL(String(req.body.url).trim()).toString();
+            } catch {
+                throw httpError(400, "Enter a valid URL, for example https://app.example.com.");
+            }
+        }
+
+        const status = req.body.status ?? app.status;
+        const autoPublish = req.body.auto_publish == null ? app.auto_publish : req.body.auto_publish ? 1 : 0;
+
+        // A new key replaces the stored one; leaving the field out keeps it.
+        const newKey = String(req.body.api_key || "").trim();
+        if (newKey) {
+            const { api } = appApiForKey(app);
+            await proveKey({ url: normaliseBaseUrl(url), apiKey: newKey, api });
+        }
+        const keyHash = newKey ? sha256(newKey) : app.api_key_hash;
+        const keyEncrypted = newKey ? encryptCredential(newKey) : app.api_key_encrypted;
+        const keyHint = newKey ? `••••${newKey.slice(-4)}` : app.api_key_hint;
+
+        await sql`
+            UPDATE linked_applications
+            SET name = ${name}, url = ${url}, status = ${status}, auto_publish = ${autoPublish},
+                api_key_hash = ${keyHash}, api_key_encrypted = ${keyEncrypted}, api_key_hint = ${keyHint}
+            WHERE id = ${app.id}`;
+        await logActivity(userId, "linked", `${name} updated.`);
+        const [updated] = await sql.unsafe(`SELECT ${APP_COLUMNS} FROM linked_applications WHERE id = $1`, [app.id]);
+        res.json({ app: updated });
     }),
 );
 
@@ -399,10 +510,9 @@ api.delete(
     "/linked-apps/:id",
     asyncRoute(async (req, res) => {
         const userId = req.user.id;
-        const rows = await sql`SELECT * FROM linked_applications WHERE user_id = ${userId} AND id = ${req.params.id} LIMIT 1`;
-        if (!rows.length) throw httpError(404, "That application is not linked.");
-        await sql`DELETE FROM linked_applications WHERE id = ${rows[0].id}`;
-        await logActivity(userId, "linked", `Disconnected ${rows[0].name}.`);
+        const app = await appForUser(userId, req.params.id);
+        await sql`DELETE FROM linked_applications WHERE id = ${app.id}`;
+        await logActivity(userId, "linked", `Disconnected ${app.name}.`);
         res.json({ ok: true });
     }),
 );

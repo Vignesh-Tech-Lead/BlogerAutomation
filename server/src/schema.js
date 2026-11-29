@@ -166,6 +166,15 @@ export async function ensureSchema() {
     await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS url TEXT`);
     await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS api_key_hash TEXT`);
     await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS api_key_hint TEXT NOT NULL DEFAULT ''`);
+    // Library applications: the catalogue entry they came from, their protocol
+    // metadata, the key itself (encrypted — it has to be replayed to the app) and
+    // the result of the last connection test.
+    await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS library_id TEXT NOT NULL DEFAULT ''`);
+    await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS api TEXT`);
+    await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS api_key_encrypted TEXT NOT NULL DEFAULT ''`);
+    await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS last_checked_at TIMESTAMPTZ`);
+    await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS last_status TEXT NOT NULL DEFAULT ''`);
+    await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS last_message TEXT NOT NULL DEFAULT ''`);
     await optional(`
         DO $$
         BEGIN

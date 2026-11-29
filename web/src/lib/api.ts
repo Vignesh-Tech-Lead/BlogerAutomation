@@ -60,17 +60,54 @@ export type Post = {
     days_left: number | null;
 };
 
-/** An application the workspace publishes to, configured by hand. */
+/** How to talk to a linked application (Forem: versioned accept + `api-key`). */
+export type AppProtocol = {
+    accept: string;
+    key_header: string;
+    verify: { method: string; path: string };
+    publish: { method: string; path: string };
+};
+
+/** An application in the library — configured by its API key alone. */
+export type LibraryApplication = {
+    id: string;
+    name: string;
+    url: string;
+    docs: string;
+    description: string;
+    protocol: string;
+    api: AppProtocol;
+};
+
+/** Result of proving a key against the application. */
+export type AppTest = {
+    ok: boolean;
+    status: number;
+    message: string;
+    username?: string | null;
+    name?: string | null;
+    checked_at?: string;
+    endpoint?: string;
+};
+
+/** An application the workspace publishes to. */
 export type LinkedApp = {
     id: string;
-    /** Display name the user gave it. */
+    /** Display name, or the library name. */
     name: string;
     /** Where the application lives. */
     url: string;
+    /** Library entry it came from ("" when configured by hand). */
+    library_id: string;
+    /** Protocol metadata used for test + publish. */
+    api: AppProtocol | string | null;
     /** Masked hint of the stored API key, e.g. "••••7f2a". Never the key. */
     api_key_hint: string;
     status: "connected" | "attention" | "disconnected";
     auto_publish: number;
+    last_checked_at: string | null;
+    last_status: string;
+    last_message: string;
     created_at: string;
 };
 
@@ -222,11 +259,22 @@ export const api = {
     restorePost: (id: string) => request<{ post: Post }>(`/posts/${id}/restore`, { method: "POST" }),
     deletePost: (id: string) => request<{ ok: true }>(`/posts/${id}`, { method: "DELETE" }),
 
+    library: () => request<{ applications: LibraryApplication[] }>("/library"),
     linkedApps: () => request<{ apps: LinkedApp[] }>("/linked-apps"),
-    updateLinkedApp: (id: string, body: Partial<LinkedApp>) =>
+    updateLinkedApp: (id: string, body: Partial<LinkedApp> & { api_key?: string }) =>
         request<{ app: LinkedApp }>(`/linked-apps/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
     addLinkedApp: (body: { name: string; url: string; api_key: string }) =>
-        request<{ app: LinkedApp }>("/linked-apps", { method: "POST", body: JSON.stringify(body) }),
+        request<{ app: LinkedApp; test: AppTest }>("/linked-apps", { method: "POST", body: JSON.stringify(body) }),
+    addLinkedAppFromLibrary: (body: { library_id: string; api_key: string; url?: string }) =>
+        request<{ app: LinkedApp; test: AppTest }>("/linked-apps/from-library", {
+            method: "POST",
+            body: JSON.stringify(body),
+        }),
+    /** Prove a key before saving it. A rejected key is a result, not an error. */
+    testLinkedAppKey: (body: { library_id?: string; url?: string; api_key: string }) =>
+        request<{ ok: boolean; test: AppTest }>("/linked-apps/test", { method: "POST", body: JSON.stringify(body) }),
+    testLinkedApp: (id: string) =>
+        request<{ ok: boolean; test: AppTest; app: LinkedApp }>(`/linked-apps/${id}/test`, { method: "POST" }),
     removeLinkedApp: (id: string) => request<{ ok: true }>(`/linked-apps/${id}`, { method: "DELETE" }),
 
     updateProfile: (name: string) => request<{ user: User }>("/auth/profile", { method: "PATCH", body: JSON.stringify({ name }) }),
