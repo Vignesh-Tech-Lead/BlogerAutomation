@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # BlogFlow smoke test — exercises auth, the recycle engine, API keys, policy and MCP.
 # Usage: npm run dev  (in another terminal) then:  bash scripts/smoke-test.sh
-B=http://localhost:4000/api
+B=${B:-http://localhost:4000/api}
+export DATABASE_URL=${DATABASE_URL:-"postgres://postgres@/postgres?host=/tmp/pgdata"}
+STAMP=$(date +%s)
+TEST_EMAIL="tester+$STAMP@blogflow.dev"
 J='content-type: application/json'
 pass=0; fail=0
 check() { # name, expected, actual
@@ -14,19 +17,21 @@ check "weak password rejected" 400 "$WEAK"
 grep -o '"error":"[^"]*"' /tmp/w.json | head -1
 
 echo "== 2. Register a valid account"
-GOOD=$(curl -s -c /tmp/u.txt -o /tmp/g.json -w "%{http_code}" -X POST $B/auth/register -H "$J" -d '{"name":"Test User","email":"tester@blogflow.dev","password":"Strong#Pass2026"}')
+GOOD=$(curl -s -c /tmp/u.txt -o /tmp/g.json -w "%{http_code}" -X POST $B/auth/register -H "$J" -d "{\"name\":\"Test User\",\"email\":\"$TEST_EMAIL\",\"password\":\"Strong#Pass2026\"}")
 check "valid registration" 201 "$GOOD"
 
 echo "== 3. Duplicate email rejected"
-DUP=$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/auth/register -H "$J" -d '{"name":"Test User","email":"tester@blogflow.dev","password":"Strong#Pass2026"}')
+DUP=$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/auth/register -H "$J" -d "{\"name\":\"Test User\",\"email\":\"$TEST_EMAIL\",\"password\":\"Strong#Pass2026\"}")
 check "duplicate email rejected" 409 "$DUP"
 
 echo "== 4. Bad login rejected"
-BAD=$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/auth/login -H "$J" -d '{"email":"tester@blogflow.dev","password":"wrong"}')
+BAD=$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/auth/login -H "$J" -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"wrong\"}")
 check "wrong password rejected" 401 "$BAD"
 
 echo "== 5. Demo login + overview"
 curl -s -c /tmp/d.txt -o /dev/null -X POST $B/auth/login -H "$J" -d '{"email":"demo@blogflow.app","password":"BlogFlow@2026"}'
+# start from a known policy so repeated runs agree
+curl -s -b /tmp/d.txt -X PUT $B/settings/api -H "$J" -d '{"recycle_period_days":30,"auto_recycle_enabled":true,"grace_period_days":3}' -o /dev/null
 OV=$(curl -s -b /tmp/d.txt $B/overview | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const j=JSON.parse(d);console.log(j.stats.posts>0?'ok':'bad')})")
 check "overview returns stats" ok "$OV"
 
@@ -50,14 +55,8 @@ BADP=$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/d.txt -X PUT $B/settings/a
 check "period 900 rejected" 400 "$BADP"
 
 echo "== 9. Sweep removes a post whose period has elapsed"
-node -e "
-const {DatabaseSync}=require('node:sqlite');
-const db=new DatabaseSync('/home/user/BlogerAutomation/server/data/blogflow.db');
-const past=new Date(Date.now()-8*86400000).toISOString();
-db.prepare('UPDATE posts SET published_at=? , unpublish_at=? WHERE id=?').run(past, new Date(Date.now()-3*86400000).toISOString(), '$PID');
-console.log('  backdated post');
-"
-SW=$(curl -s -b /tmp/d.txt $B/overview | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const j=JSON.parse(d);console.log(j.sweep.recycled.map(r=>r.title).join('|'))})")
+node scripts/backdate-post.mjs "$PID" 3
+SW=$(curl -s -b /tmp/d.txt $B/overview | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const j=JSON.parse(d);console.log((j.sweep?.recycled||[]).map(r=>r.title).join('|'))})")
 check "sweep recycled the overdue post" "Recycle engine test post" "$SW"
 ST=$(curl -s -b /tmp/d.txt $B/posts/$PID | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).post.status))")
 check "post status now recycled" recycled "$ST"

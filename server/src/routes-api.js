@@ -1,5 +1,5 @@
 import express from "express";
-import { db, nowIso } from "./db.js";
+import { sql, nowIso } from "./db.js";
 import { addDays, createApiSecret, newId } from "./security.js";
 import {
     annotateKey,
@@ -17,10 +17,12 @@ import {
     sweepApiKeys,
     validatePassword,
 } from "./policy.js";
-import { requireAuth, publicUser } from "./routes-auth.js";
+import { asyncRoute, requireAuth, publicUser } from "./routes-auth.js";
 import { slugify } from "./seed.js";
 
 const DAY = 24 * 60 * 60 * 1000;
+
+const toMillis = (value) => (value ? new Date(value).getTime() : null);
 
 const parseTags = (value) =>
     Array.isArray(value)
@@ -34,16 +36,14 @@ const serializePost = (post) => ({
     ...post,
     tags: parseTags(post.tags),
     sync_platforms: parseTags(post.sync_platforms),
-    days_left: post.unpublish_at
-        ? Math.max(0, Math.ceil((new Date(post.unpublish_at).getTime() - Date.now()) / DAY))
-        : null,
+    days_left: post.unpublish_at ? Math.max(0, Math.ceil((toMillis(post.unpublish_at) - Date.now()) / DAY)) : null,
 });
 
-const getPostOrThrow = (userId, id) => {
-    const post = db.prepare("SELECT * FROM posts WHERE user_id = ? AND id = ?").get(userId, id);
-    if (!post) throw httpError(404, "That post no longer exists.");
-    return post;
-};
+async function getPostOrThrow(userId, id) {
+    const rows = await sql`SELECT * FROM posts WHERE user_id = ${userId} AND id = ${id} LIMIT 1`;
+    if (!rows.length) throw httpError(404, "That post no longer exists.");
+    return rows[0];
+}
 
 export const api = express.Router();
 api.use(requireAuth);
@@ -52,116 +52,135 @@ api.use(requireAuth);
  *  Overview / dashboard
  * ------------------------------------------------------------------ */
 
-api.get("/overview", (req, res) => {
-    const userId = req.user.id;
-    const sweep = runRecycleSweep(userId);
-    const settings = getApiSettings(userId);
-    const policy = getPasswordPolicy(userId);
+api.get(
+    "/overview",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const sweep = await runRecycleSweep(userId);
+        const settings = await getApiSettings(userId);
+        const policy = await getPasswordPolicy(userId);
 
-    const counts = db
-        .prepare("SELECT status, COUNT(*) AS total FROM posts WHERE user_id = ? GROUP BY status")
-        .all(userId)
-        .reduce((acc, row) => ({ ...acc, [row.status]: row.total }), {});
+        const statusRows = await sql`
+            SELECT status, COUNT(*)::int AS total FROM posts WHERE user_id = ${userId} GROUP BY status`;
+        const counts = statusRows.reduce((acc, row) => ({ ...acc, [row.status]: row.total }), {});
 
-    const totals = db
-        .prepare(
-            `SELECT COUNT(*) AS posts, COALESCE(SUM(views), 0) AS views, COALESCE(SUM(word_count), 0) AS words
-             FROM posts WHERE user_id = ?`,
-        )
-        .get(userId);
+        const [totals] = await sql`
+            SELECT COUNT(*)::int AS posts,
+                   COALESCE(SUM(views), 0)::int AS views,
+                   COALESCE(SUM(word_count), 0)::int AS words
+            FROM posts WHERE user_id = ${userId}`;
 
-    const linked = db.prepare("SELECT * FROM linked_applications WHERE user_id = ?").all(userId);
-    const mcp = db.prepare("SELECT * FROM mcp_servers WHERE user_id = ?").all(userId);
-    const keys = sweepApiKeys(userId, settings);
+        const linked = await sql`SELECT * FROM linked_applications WHERE user_id = ${userId}`;
+        const mcp = await sql`SELECT * FROM mcp_servers WHERE user_id = ${userId}`;
+        const keys = await sweepApiKeys(userId, settings);
 
-    // 14 day publishing trend derived from real post dates
-    const posts = db.prepare("SELECT * FROM posts WHERE user_id = ?").all(userId).map(serializePost);
-    const trend = Array.from({ length: 14 }, (_, index) => {
-        const day = new Date(Date.now() - (13 - index) * DAY);
-        const key = day.toISOString().slice(0, 10);
-        const published = posts.filter((post) => (post.published_at || "").slice(0, 10) === key).length;
-        const recycled = posts.filter((post) => (post.recycled_at || "").slice(0, 10) === key).length;
-        const views = posts
-            .filter((post) => (post.published_at || "").slice(0, 10) <= key)
-            .reduce((sum, post) => sum + Math.round(post.views / 12), 0);
-        return {
-            date: key,
-            label: day.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
-            published,
-            recycled,
-            views,
-        };
-    });
+        const posts = await sql`
+            SELECT * FROM posts WHERE user_id = ${userId} ORDER BY updated_at DESC`;
+        const serialized = posts.map(serializePost);
 
-    const categories = db
-        .prepare("SELECT category, COUNT(*) AS total, SUM(views) AS views FROM posts WHERE user_id = ? GROUP BY category ORDER BY total DESC")
-        .all(userId);
+        // 14 day publishing trend derived from real post dates
+        const trend = Array.from({ length: 14 }, (_, index) => {
+            const day = new Date(Date.now() - (13 - index) * DAY);
+            const key = day.toISOString().slice(0, 10);
+            const published = serialized.filter((post) => (post.published_at || "").slice(0, 10) === key).length;
+            const recycled = serialized.filter((post) => (post.recycled_at || "").slice(0, 10) === key).length;
+            const views = serialized
+                .filter((post) => (post.published_at || "").slice(0, 10) <= key)
+                .reduce((sum, post) => sum + Math.round(post.views / 12), 0);
+            return {
+                date: key,
+                label: day.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+                published,
+                recycled,
+                views,
+            };
+        });
 
-    const activity = db
-        .prepare("SELECT * FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 8")
-        .all(userId);
+        const categories = await sql`
+            SELECT category, COUNT(*)::int AS total, COALESCE(SUM(views), 0)::int AS views
+            FROM posts WHERE user_id = ${userId}
+            GROUP BY category ORDER BY total DESC`;
 
-    const needsAttention =
-        linked.filter((app) => app.status !== "connected").length +
-        keys.filter((key) => key.state !== "active").length +
-        posts.filter((post) => post.status === "published" && post.days_left <= 3).length;
+        const activity = await sql`
+            SELECT * FROM activity WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 8`;
 
-    res.json({
-        user: publicUser(req.user),
-        settings,
-        policy: { ...policy, summary: policySummary(policy) },
-        stats: {
-            posts: totals.posts,
-            views: totals.views,
-            words: totals.words,
-            published: counts.published || 0,
-            drafts: counts.draft || 0,
-            scheduled: counts.scheduled || 0,
-            recycled: counts.recycled || 0,
-            linkedApps: linked.length,
-            activeKeys: keys.filter((key) => key.state === "active").length,
-            mcpServers: mcp.filter((server) => server.enabled).length,
-            needsAttention,
-        },
-        sweep,
-        trend,
-        categories,
-        activity,
-        upcoming: posts
+        const needsAttention =
+            linked.filter((app) => app.status !== "connected").length +
+            keys.filter((key) => key.state !== "active").length +
+            serialized.filter((post) => post.status === "published" && post.days_left <= 3).length;
+
+        const upcoming = serialized
             .filter((post) => post.status === "published" && post.unpublish_at)
-            .sort((a, b) => new Date(a.unpublish_at) - new Date(b.unpublish_at))
-            .slice(0, 5),
-        recentPosts: posts.sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at)).slice(0, 5),
-    });
-});
+            .sort((a, b) => toMillis(a.unpublish_at) - toMillis(b.unpublish_at))
+            .slice(0, 5);
+
+        const recentPosts = [...serialized]
+            .sort((a, b) => toMillis(b.updated_at) - toMillis(a.updated_at))
+            .slice(0, 5);
+
+        res.json({
+            user: await publicUser(req.user),
+            settings,
+            policy: { ...policy, summary: policySummary(policy) },
+            stats: {
+                posts: totals.posts,
+                views: totals.views,
+                words: totals.words,
+                published: counts.published || 0,
+                drafts: counts.draft || 0,
+                scheduled: counts.scheduled || 0,
+                recycled: counts.recycled || 0,
+                linkedApps: linked.length,
+                activeKeys: keys.filter((key) => key.state === "active").length,
+                mcpServers: mcp.filter((server) => server.enabled).length,
+                needsAttention,
+            },
+            sweep,
+            trend,
+            categories,
+            activity,
+            upcoming,
+            recentPosts,
+        });
+    }),
+);
 
 /* ------------------------------------------------------------------ *
  *  Posts
  * ------------------------------------------------------------------ */
 
-api.get("/posts", (req, res) => {
-    const userId = req.user.id;
-    runRecycleSweep(userId);
-    const { status, search, category } = req.query;
-    let posts = db.prepare("SELECT * FROM posts WHERE user_id = ? ORDER BY updated_at DESC").all(userId).map(serializePost);
-    if (status && status !== "all") posts = posts.filter((post) => post.status === status);
-    if (category && category !== "all") posts = posts.filter((post) => post.category === category);
-    if (search) {
-        const needle = String(search).toLowerCase();
-        posts = posts.filter(
-            (post) =>
-                post.title.toLowerCase().includes(needle) ||
-                post.excerpt.toLowerCase().includes(needle) ||
-                post.tags.some((tag) => tag.toLowerCase().includes(needle)),
-        );
-    }
-    res.json({ posts });
-});
+api.get(
+    "/posts",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        await runRecycleSweep(userId);
+        const { status, search, category } = req.query;
 
-api.get("/posts/:id", (req, res) => {
-    const post = getPostOrThrow(req.user.id, req.params.id);
-    res.json({ post: serializePost(post) });
-});
+        let posts = (
+            await sql`SELECT * FROM posts WHERE user_id = ${userId} ORDER BY updated_at DESC`
+        ).map(serializePost);
+
+        if (status && status !== "all") posts = posts.filter((post) => post.status === status);
+        if (category && category !== "all") posts = posts.filter((post) => post.category === category);
+        if (search) {
+            const needle = String(search).toLowerCase();
+            posts = posts.filter(
+                (post) =>
+                    post.title.toLowerCase().includes(needle) ||
+                    post.excerpt.toLowerCase().includes(needle) ||
+                    post.tags.some((tag) => tag.toLowerCase().includes(needle)),
+            );
+        }
+        res.json({ posts });
+    }),
+);
+
+api.get(
+    "/posts/:id",
+    asyncRoute(async (req, res) => {
+        res.json({ post: serializePost(await getPostOrThrow(req.user.id, req.params.id)) });
+    }),
+);
 
 function postPayload(body, current = {}) {
     const title = String(body.title ?? current.title ?? "").trim();
@@ -179,323 +198,419 @@ function postPayload(body, current = {}) {
     };
 }
 
-api.post("/posts", (req, res) => {
-    const userId = req.user.id;
-    const data = postPayload(req.body || {});
-    const id = newId("post");
-    const now = nowIso();
-    db.prepare(
-        `INSERT INTO posts (id, user_id, title, slug, excerpt, content, category, tags, cover, status, author, views, word_count,
-            created_at, updated_at, published_at, unpublish_at, recycled_at, sync_platforms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, 0, ?, ?, ?, NULL, NULL, NULL, '')`,
-    ).run(id, userId, data.title, data.slug, data.excerpt, data.content, data.category, data.tags, data.cover, req.user.name, data.word_count, now, now);
-    logActivity(userId, "draft", `Created draft “${data.title}”.`, id);
-    res.status(201).json({ post: serializePost(getPostOrThrow(userId, id)) });
-  });
+api.post(
+    "/posts",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const data = postPayload(req.body || {});
+        const id = newId("post");
+        const now = nowIso();
+        await sql`
+            INSERT INTO posts (id, user_id, title, slug, excerpt, content, category, tags, cover, status, author, views, word_count,
+                created_at, updated_at, published_at, unpublish_at, recycled_at, sync_platforms)
+            VALUES (${id}, ${userId}, ${data.title}, ${data.slug}, ${data.excerpt}, ${data.content}, ${data.category},
+                    ${data.tags}, ${data.cover}, ${"draft"}, ${req.user.name}, 0, ${data.word_count}, ${now}, ${now},
+                    ${null}, ${null}, ${null}, ${""})`;
+        await logActivity(userId, "draft", `Created draft “${data.title}”.`, id);
+        res.status(201).json({ post: serializePost(await getPostOrThrow(userId, id)) });
+    }),
+);
 
-api.put("/posts/:id", (req, res) => {
-    const userId = req.user.id;
-    const current = getPostOrThrow(userId, req.params.id);
-    const data = postPayload(req.body || {}, current);
-    db.prepare(
-        `UPDATE posts SET title = ?, slug = ?, excerpt = ?, content = ?, category = ?, tags = ?, cover = ?, word_count = ?, updated_at = ?
-         WHERE id = ? AND user_id = ?`,
-    ).run(data.title, data.slug, data.excerpt, data.content, data.category, data.tags, data.cover, data.word_count, nowIso(), current.id, userId);
-    res.json({ post: serializePost(getPostOrThrow(userId, current.id)) });
-});
+api.put(
+    "/posts/:id",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const current = await getPostOrThrow(userId, req.params.id);
+        const data = postPayload(req.body || {}, current);
+        await sql`
+            UPDATE posts SET title = ${data.title}, slug = ${data.slug}, excerpt = ${data.excerpt}, content = ${data.content},
+                category = ${data.category}, tags = ${data.tags}, cover = ${data.cover}, word_count = ${data.word_count},
+                updated_at = ${nowIso()}
+            WHERE id = ${current.id} AND user_id = ${userId}`;
+        res.json({ post: serializePost(await getPostOrThrow(userId, current.id)) });
+    }),
+);
 
-api.post("/posts/:id/publish", (req, res) => {
-    const userId = req.user.id;
-    const post = getPostOrThrow(userId, req.params.id);
-    const settings = getApiSettings(userId);
-    const now = nowIso();
-    const unpublishAt = settings.auto_recycle_enabled ? computeUnpublishAt(now, settings.recycle_period_days) : null;
-    const platforms = db
-        .prepare("SELECT platform FROM linked_applications WHERE user_id = ? AND status = 'connected' AND auto_publish = 1")
-        .all(userId)
-        .map((row) => row.platform)
-        .join(",");
-    db.prepare(
-        `UPDATE posts SET status = 'published', published_at = ?, unpublish_at = ?, recycled_at = NULL, sync_platforms = ?, updated_at = ? WHERE id = ?`,
-    ).run(now, unpublishAt, platforms, now, post.id);
-    logActivity(
-        userId,
-        "published",
-        `Published “${post.title}”${platforms ? ` to ${platforms.split(",").length} platforms` : ""}. Recycle date ${new Date(unpublishAt).toLocaleDateString()}.`,
-        post.id,
-    );
-    res.json({ post: serializePost(getPostOrThrow(userId, post.id)) });
-});
+api.post(
+    "/posts/:id/publish",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const post = await getPostOrThrow(userId, req.params.id);
+        const settings = await getApiSettings(userId);
+        const now = nowIso();
+        const unpublishAt = settings.auto_recycle_enabled ? computeUnpublishAt(now, settings.recycle_period_days) : null;
+        const platforms = (
+            await sql`
+                SELECT platform FROM linked_applications
+                WHERE user_id = ${userId} AND status = 'connected' AND auto_publish = 1`
+        )
+            .map((row) => row.platform)
+            .join(",");
+        await sql`
+            UPDATE posts SET status = 'published', published_at = ${now}, unpublish_at = ${unpublishAt},
+                recycled_at = NULL, sync_platforms = ${platforms}, updated_at = ${now}
+            WHERE id = ${post.id}`;
+        await logActivity(
+            userId,
+            "published",
+            `Published “${post.title}”${platforms ? ` to ${platforms.split(",").length} platforms` : ""}. Recycle date ${new Date(unpublishAt).toLocaleDateString()}.`,
+            post.id,
+        );
+        res.json({ post: serializePost(await getPostOrThrow(userId, post.id)) });
+    }),
+);
 
-api.post("/posts/:id/recycle", (req, res) => {
-    const userId = req.user.id;
-    const post = getPostOrThrow(userId, req.params.id);
-    db.prepare("UPDATE posts SET status = 'recycled', recycled_at = ?, sync_platforms = '', updated_at = ? WHERE id = ?").run(nowIso(), nowIso(), post.id);
-    logActivity(userId, "recycled", `“${post.title}” was removed from your platform and moved to recycled.`, post.id);
-    res.json({ post: serializePost(getPostOrThrow(userId, post.id)) });
-});
+api.post(
+    "/posts/:id/recycle",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const post = await getPostOrThrow(userId, req.params.id);
+        const now = nowIso();
+        await sql`
+            UPDATE posts SET status = 'recycled', recycled_at = ${now}, sync_platforms = '', updated_at = ${now}
+            WHERE id = ${post.id}`;
+        await logActivity(userId, "recycled", `“${post.title}” was removed from your platform and moved to recycled.`, post.id);
+        res.json({ post: serializePost(await getPostOrThrow(userId, post.id)) });
+    }),
+);
 
-api.post("/posts/:id/restore", (req, res) => {
-    const userId = req.user.id;
-    const post = getPostOrThrow(userId, req.params.id);
-    db.prepare("UPDATE posts SET status = 'draft', recycled_at = NULL, unpublish_at = NULL, updated_at = ? WHERE id = ?").run(nowIso(), post.id);
-    logActivity(userId, "draft", `Restored “${post.title}” to drafts.`, post.id);
-    res.json({ post: serializePost(getPostOrThrow(userId, post.id)) });
-});
+api.post(
+    "/posts/:id/restore",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const post = await getPostOrThrow(userId, req.params.id);
+        await sql`
+            UPDATE posts SET status = 'draft', recycled_at = NULL, unpublish_at = NULL, updated_at = ${nowIso()}
+            WHERE id = ${post.id}`;
+        await logActivity(userId, "draft", `Restored “${post.title}” to drafts.`, post.id);
+        res.json({ post: serializePost(await getPostOrThrow(userId, post.id)) });
+    }),
+);
 
-api.delete("/posts/:id", (req, res) => {
-    const userId = req.user.id;
-    const post = getPostOrThrow(userId, req.params.id);
-    db.prepare("DELETE FROM posts WHERE id = ? AND user_id = ?").run(post.id, userId);
-    logActivity(userId, "deleted", `Deleted “${post.title}”.`, post.id);
-    res.json({ ok: true });
-});
+api.delete(
+    "/posts/:id",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const post = await getPostOrThrow(userId, req.params.id);
+        await sql`DELETE FROM posts WHERE id = ${post.id} AND user_id = ${userId}`;
+        await logActivity(userId, "deleted", `Deleted “${post.title}”.`, post.id);
+        res.json({ ok: true });
+    }),
+);
 
 /* ------------------------------------------------------------------ *
  *  Linked applications
  * ------------------------------------------------------------------ */
 
-api.get("/linked-apps", (req, res) => {
-    const apps = db.prepare("SELECT * FROM linked_applications WHERE user_id = ? ORDER BY created_at ASC").all(req.user.id);
-    res.json({ apps });
-});
+api.get(
+    "/linked-apps",
+    asyncRoute(async (req, res) => {
+        const apps = await sql`SELECT * FROM linked_applications WHERE user_id = ${req.user.id} ORDER BY created_at ASC`;
+        res.json({ apps });
+    }),
+);
 
-api.patch("/linked-apps/:id", (req, res) => {
-    const userId = req.user.id;
-    const app = db.prepare("SELECT * FROM linked_applications WHERE user_id = ? AND id = ?").get(userId, req.params.id);
-    if (!app) throw httpError(404, "That application is not linked.");
-    const status = req.body.status ?? app.status;
-    const autoPublish = req.body.auto_publish == null ? app.auto_publish : req.body.auto_publish ? 1 : 0;
-    db.prepare("UPDATE linked_applications SET status = ?, auto_publish = ? WHERE id = ?").run(status, autoPublish, app.id);
-    logActivity(userId, "linked", `${app.platform} is now ${status}.`);
-    res.json({ app: db.prepare("SELECT * FROM linked_applications WHERE id = ?").get(app.id) });
-});
+api.patch(
+    "/linked-apps/:id",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const rows = await sql`SELECT * FROM linked_applications WHERE user_id = ${userId} AND id = ${req.params.id} LIMIT 1`;
+        const app = rows[0];
+        if (!app) throw httpError(404, "That application is not linked.");
+        const status = req.body.status ?? app.status;
+        const autoPublish = req.body.auto_publish == null ? app.auto_publish : req.body.auto_publish ? 1 : 0;
+        await sql`UPDATE linked_applications SET status = ${status}, auto_publish = ${autoPublish} WHERE id = ${app.id}`;
+        await logActivity(userId, "linked", `${app.platform} is now ${status}.`);
+        const [updated] = await sql`SELECT * FROM linked_applications WHERE id = ${app.id}`;
+        res.json({ app: updated });
+    }),
+);
 
-api.post("/linked-apps", (req, res) => {
-    const userId = req.user.id;
-    const platform = String(req.body?.platform || "").trim();
-    const account = String(req.body?.account || "").trim();
-    if (!platform || !account) throw httpError(400, "Platform and account are required.");
-    const id = newId("app");
-    db.prepare(
-        "INSERT INTO linked_applications (id, user_id, platform, account, status, auto_publish, created_at) VALUES (?, ?, ?, ?, 'connected', 1, ?)",
-    ).run(id, userId, platform, account, nowIso());
-    logActivity(userId, "linked", `Connected ${platform} (${account}).`);
-    res.status(201).json({ app: db.prepare("SELECT * FROM linked_applications WHERE id = ?").get(id) });
-});
+api.post(
+    "/linked-apps",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const platform = String(req.body?.platform || "").trim();
+        const account = String(req.body?.account || "").trim();
+        if (!platform || !account) throw httpError(400, "Platform and account are required.");
+        const id = newId("app");
+        await sql`
+            INSERT INTO linked_applications (id, user_id, platform, account, status, auto_publish, created_at)
+            VALUES (${id}, ${userId}, ${platform}, ${account}, ${"connected"}, 1, ${nowIso()})`;
+        await logActivity(userId, "linked", `Connected ${platform} (${account}).`);
+        const [app] = await sql`SELECT * FROM linked_applications WHERE id = ${id}`;
+        res.status(201).json({ app });
+    }),
+);
 
-api.delete("/linked-apps/:id", (req, res) => {
-    const userId = req.user.id;
-    const app = db.prepare("SELECT * FROM linked_applications WHERE user_id = ? AND id = ?").get(userId, req.params.id);
-    if (!app) throw httpError(404, "That application is not linked.");
-    db.prepare("DELETE FROM linked_applications WHERE id = ?").run(app.id);
-    logActivity(userId, "linked", `Disconnected ${app.platform}.`);
-    res.json({ ok: true });
-});
+api.delete(
+    "/linked-apps/:id",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const rows = await sql`SELECT * FROM linked_applications WHERE user_id = ${userId} AND id = ${req.params.id} LIMIT 1`;
+        if (!rows.length) throw httpError(404, "That application is not linked.");
+        await sql`DELETE FROM linked_applications WHERE id = ${rows[0].id}`;
+        await logActivity(userId, "linked", `Disconnected ${rows[0].platform}.`);
+        res.json({ ok: true });
+    }),
+);
 
 /* ------------------------------------------------------------------ *
  *  Settings — password policy
  * ------------------------------------------------------------------ */
 
-api.get("/settings/password-policy", (req, res) => {
-    const policy = getPasswordPolicy(req.user.id);
-    res.json({ policy: { ...policy, summary: policySummary(policy) } });
-});
+api.get(
+    "/settings/password-policy",
+    asyncRoute(async (req, res) => {
+        const policy = await getPasswordPolicy(req.user.id);
+        res.json({ policy: { ...policy, summary: policySummary(policy) } });
+    }),
+);
 
-api.put("/settings/password-policy", (req, res) => {
-    const userId = req.user.id;
-    const policy = normalizePolicyInput(req.body || {});
-    const changedAt = getPasswordPolicy(userId).password_changed_at;
-    db.prepare(
-        `UPDATE password_policy SET min_length = ?, require_upper = ?, require_lower = ?, require_number = ?, require_symbol = ?, expiry_days = ?
-         WHERE user_id = ?`,
-    ).run(policy.min_length, policy.require_upper, policy.require_lower, policy.require_number, policy.require_symbol, policy.expiry_days, userId);
-    db.prepare("UPDATE password_policy SET password_changed_at = ? WHERE user_id = ?").run(changedAt, userId);
-    const summary = `Password policy updated → ${policySummary(policy)} · expiry ${policy.expiry_days || "never"} days`;
-    logSettingsAudit(userId, "password", summary);
-    logActivity(userId, "security", summary);
-    res.json({ policy: { ...getPasswordPolicy(userId), summary: policySummary(policy) } });
-});
+api.put(
+    "/settings/password-policy",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const policy = normalizePolicyInput(req.body || {});
+        const changedAt = (await getPasswordPolicy(userId)).password_changed_at;
+        await sql`
+            UPDATE password_policy SET min_length = ${policy.min_length}, require_upper = ${policy.require_upper},
+                require_lower = ${policy.require_lower}, require_number = ${policy.require_number},
+                require_symbol = ${policy.require_symbol}, expiry_days = ${policy.expiry_days},
+                password_changed_at = ${changedAt}
+            WHERE user_id = ${userId}`;
+        const summary = `Password policy updated → ${policySummary(policy)} · expiry ${policy.expiry_days || "never"} days`;
+        await logSettingsAudit(userId, "password", summary);
+        await logActivity(userId, "security", summary);
+        res.json({ policy: { ...(await getPasswordPolicy(userId)), summary: policySummary(policy) } });
+    }),
+);
 
-api.post("/settings/password-policy/preview", (req, res) => {
-    const policy = getPasswordPolicy(req.user.id);
-    res.json(validatePassword(String(req.body?.password || ""), policy));
-});
+api.post(
+    "/settings/password-policy/preview",
+    asyncRoute(async (req, res) => {
+        const policy = await getPasswordPolicy(req.user.id);
+        res.json(validatePassword(String(req.body?.password || ""), policy));
+    }),
+);
 
 /* ------------------------------------------------------------------ *
  *  Settings — recycle period
  * ------------------------------------------------------------------ */
 
-api.get("/settings/api", (req, res) => {
-    const settings = getApiSettings(req.user.id);
-    const keys = sweepApiKeys(req.user.id, settings);
-    res.json({ settings, keys });
-});
+api.get(
+    "/settings/api",
+    asyncRoute(async (req, res) => {
+        const settings = await getApiSettings(req.user.id);
+        res.json({ settings, keys: await sweepApiKeys(req.user.id, settings) });
+    }),
+);
 
-api.put("/settings/api", (req, res) => {
-    const userId = req.user.id;
-    const settings = normalizeApiSettings(req.body || {});
-    const previous = getApiSettings(userId);
-    db.prepare(
-        `INSERT INTO api_settings (user_id, recycle_period_days, auto_recycle_enabled, grace_period_days, updated_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(user_id) DO UPDATE SET recycle_period_days = excluded.recycle_period_days,
-            auto_recycle_enabled = excluded.auto_recycle_enabled,
-            grace_period_days = excluded.grace_period_days,
-            updated_at = excluded.updated_at`,
-    ).run(userId, settings.recycle_period_days, settings.auto_recycle_enabled, settings.grace_period_days, nowIso());
+api.put(
+    "/settings/api",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const settings = normalizeApiSettings(req.body || {});
+        const previous = await getApiSettings(userId);
+        await sql`
+            INSERT INTO api_settings (user_id, recycle_period_days, auto_recycle_enabled, grace_period_days, updated_at)
+            VALUES (${userId}, ${settings.recycle_period_days}, ${settings.auto_recycle_enabled}, ${settings.grace_period_days}, ${nowIso()})
+            ON CONFLICT (user_id) DO UPDATE SET
+                recycle_period_days = EXCLUDED.recycle_period_days,
+                auto_recycle_enabled = EXCLUDED.auto_recycle_enabled,
+                grace_period_days = EXCLUDED.grace_period_days,
+                updated_at = EXCLUDED.updated_at`;
 
-    const restamped = restampUnpublishDates(userId, settings.recycle_period_days);
-    const sweep = runRecycleSweep(userId);
-    const summary = `Recycle period set to ${settings.recycle_period_days} days (was ${previous.recycle_period_days}) · ${restamped} live post(s) re-stamped`;
-    logSettingsAudit(userId, "recycle", summary);
-    if (previous.recycle_period_days !== settings.recycle_period_days) {
-        logActivity(userId, "settings", summary);
-    }
+        const restamped = await restampUnpublishDates(userId, settings.recycle_period_days);
+        const sweep = await runRecycleSweep(userId);
+        const summary = `Recycle period set to ${settings.recycle_period_days} days (was ${previous.recycle_period_days}) · ${restamped} live post(s) re-stamped`;
+        await logSettingsAudit(userId, "recycle", summary);
+        if (previous.recycle_period_days !== settings.recycle_period_days) {
+            await logActivity(userId, "settings", summary);
+        }
 
-    res.json({
-        settings: getApiSettings(userId),
-        keys: sweepApiKeys(userId, settings),
-        restamped,
-        sweep,
-        previousPeriod: previous.recycle_period_days,
-    });
-});
+        res.json({
+            settings: await getApiSettings(userId),
+            keys: await sweepApiKeys(userId, settings),
+            restamped,
+            sweep,
+            previousPeriod: previous.recycle_period_days,
+        });
+    }),
+);
 
 /** Live preview of the recycle schedule for a candidate period. */
-api.get("/settings/api/preview", (req, res) => {
-    const userId = req.user.id;
-    const days = Number(req.query.days || getApiSettings(userId).recycle_period_days);
-    const posts = db
-        .prepare("SELECT * FROM posts WHERE user_id = ? AND status = 'published' AND published_at IS NOT NULL")
-        .all(userId)
-        .map((post) => {
-            const unpublishAt = computeUnpublishAt(post.published_at, days);
-            return {
-                id: post.id,
-                title: post.title,
-                published_at: post.published_at,
-                unpublish_at: unpublishAt,
-                days_left: Math.max(0, Math.ceil((new Date(unpublishAt).getTime() - Date.now()) / DAY)),
-                overdue: new Date(unpublishAt).getTime() <= Date.now(),
-            };
-        })
-        .sort((a, b) => new Date(a.unpublish_at) - new Date(b.unpublish_at));
-    res.json({ days, posts });
-});
+api.get(
+    "/settings/api/preview",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const days = Number(req.query.days || (await getApiSettings(userId)).recycle_period_days);
+        const posts = (
+            await sql`
+                SELECT * FROM posts
+                WHERE user_id = ${userId} AND status = 'published' AND published_at IS NOT NULL`
+        )
+            .map((post) => {
+                const unpublishAt = computeUnpublishAt(post.published_at, days);
+                return {
+                    id: post.id,
+                    title: post.title,
+                    published_at: post.published_at,
+                    unpublish_at: unpublishAt,
+                    days_left: Math.max(0, Math.ceil((toMillis(unpublishAt) - Date.now()) / DAY)),
+                    overdue: toMillis(unpublishAt) <= Date.now(),
+                };
+            })
+            .sort((a, b) => toMillis(a.unpublish_at) - toMillis(b.unpublish_at));
+        res.json({ days, posts });
+    }),
+);
 
 /* ------------------------------------------------------------------ *
  *  Settings — API keys
  * ------------------------------------------------------------------ */
 
-api.get("/settings/api-keys", (req, res) => {
-    const settings = getApiSettings(req.user.id);
-    res.json({ keys: sweepApiKeys(req.user.id, settings), settings });
-});
+api.get(
+    "/settings/api-keys",
+    asyncRoute(async (req, res) => {
+        const settings = await getApiSettings(req.user.id);
+        res.json({ keys: await sweepApiKeys(req.user.id, settings), settings });
+    }),
+);
 
-api.post("/settings/api-keys", (req, res) => {
-    const userId = req.user.id;
-    const settings = getApiSettings(userId);
-    const name = String(req.body?.name || "").trim();
-    if (name.length < 3) throw httpError(400, "Give the key a name of at least 3 characters.");
-    const scopes = Array.isArray(req.body?.scopes) ? req.body.scopes : String(req.body?.scopes || "").split(",").filter(Boolean);
-    const { prefix, secret, hash } = createApiSecret();
-    const id = newId("key");
-    const expiresAt = addDays(new Date(), settings.recycle_period_days).toISOString();
-    db.prepare(
-        "INSERT INTO api_keys (id, user_id, name, prefix, secret_hash, scopes, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
-    ).run(id, userId, name, prefix, hash, scopes.join(","), nowIso(), expiresAt);
-    logActivity(userId, "apikey", `Created API key “${name}”. Rotation in ${settings.recycle_period_days} days.`);
-    const key = db.prepare("SELECT * FROM api_keys WHERE id = ?").get(id);
-    res.status(201).json({ key: annotateKey(key, settings), secret });
-});
+api.post(
+    "/settings/api-keys",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const settings = await getApiSettings(userId);
+        const name = String(req.body?.name || "").trim();
+        if (name.length < 3) throw httpError(400, "Give the key a name of at least 3 characters.");
+        const scopes = Array.isArray(req.body?.scopes) ? req.body.scopes : String(req.body?.scopes || "").split(",").filter(Boolean);
+        const { prefix, secret, hash } = createApiSecret();
+        const id = newId("key");
+        const expiresAt = addDays(new Date(), settings.recycle_period_days).toISOString();
+        await sql`
+            INSERT INTO api_keys (id, user_id, name, prefix, secret_hash, scopes, created_at, expires_at, revoked_at)
+            VALUES (${id}, ${userId}, ${name}, ${prefix}, ${hash}, ${scopes.join(",")}, ${nowIso()}, ${expiresAt}, ${null})`;
+        await logActivity(userId, "apikey", `Created API key “${name}”. Rotation in ${settings.recycle_period_days} days.`);
+        const [key] = await sql`SELECT * FROM api_keys WHERE id = ${id}`;
+        res.status(201).json({ key: annotateKey(key, settings), secret });
+    }),
+);
 
-api.post("/settings/api-keys/:id/rotate", (req, res) => {
-    const userId = req.user.id;
-    const settings = getApiSettings(userId);
-    const key = db.prepare("SELECT * FROM api_keys WHERE user_id = ? AND id = ?").get(userId, req.params.id);
-    if (!key) throw httpError(404, "That API key does not exist.");
-    const { prefix, secret, hash } = createApiSecret();
-    const expiresAt = addDays(new Date(), settings.recycle_period_days).toISOString();
-    db.prepare("UPDATE api_keys SET prefix = ?, secret_hash = ?, created_at = ?, expires_at = ?, revoked_at = NULL WHERE id = ?").run(
-        prefix,
-        hash,
-        nowIso(),
-        expiresAt,
-        key.id,
-    );
-    logActivity(userId, "apikey", `Rotated API key “${key.name}”.`);
-    res.json({ key: annotateKey(db.prepare("SELECT * FROM api_keys WHERE id = ?").get(key.id), settings), secret });
-});
+api.post(
+    "/settings/api-keys/:id/rotate",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const settings = await getApiSettings(userId);
+        const rows = await sql`SELECT * FROM api_keys WHERE user_id = ${userId} AND id = ${req.params.id} LIMIT 1`;
+        const key = rows[0];
+        if (!key) throw httpError(404, "That API key does not exist.");
+        const { prefix, secret, hash } = createApiSecret();
+        const expiresAt = addDays(new Date(), settings.recycle_period_days).toISOString();
+        await sql`
+            UPDATE api_keys SET prefix = ${prefix}, secret_hash = ${hash}, created_at = ${nowIso()},
+                expires_at = ${expiresAt}, revoked_at = NULL
+            WHERE id = ${key.id}`;
+        await logActivity(userId, "apikey", `Rotated API key “${key.name}”.`);
+        const [updated] = await sql`SELECT * FROM api_keys WHERE id = ${key.id}`;
+        res.json({ key: annotateKey(updated, settings), secret });
+    }),
+);
 
-api.delete("/settings/api-keys/:id", (req, res) => {
-    const userId = req.user.id;
-    const key = db.prepare("SELECT * FROM api_keys WHERE user_id = ? AND id = ?").get(userId, req.params.id);
-    if (!key) throw httpError(404, "That API key does not exist.");
-    db.prepare("UPDATE api_keys SET revoked_at = ? WHERE id = ?").run(nowIso(), key.id);
-    logActivity(userId, "apikey", `Revoked API key “${key.name}”.`);
-    res.json({ ok: true });
-});
+api.delete(
+    "/settings/api-keys/:id",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const rows = await sql`SELECT * FROM api_keys WHERE user_id = ${userId} AND id = ${req.params.id} LIMIT 1`;
+        if (!rows.length) throw httpError(404, "That API key does not exist.");
+        await sql`UPDATE api_keys SET revoked_at = ${nowIso()} WHERE id = ${rows[0].id}`;
+        await logActivity(userId, "apikey", `Revoked API key “${rows[0].name}”.`);
+        res.json({ ok: true });
+    }),
+);
 
 /* ------------------------------------------------------------------ *
  *  Settings — MCP
  * ------------------------------------------------------------------ */
 
-api.get("/settings/mcp", (req, res) => {
-    const servers = db.prepare("SELECT * FROM mcp_servers WHERE user_id = ? ORDER BY created_at ASC").all(req.user.id);
-    res.json({ servers });
-});
+api.get(
+    "/settings/mcp",
+    asyncRoute(async (req, res) => {
+        const servers = await sql`SELECT * FROM mcp_servers WHERE user_id = ${req.user.id} ORDER BY created_at ASC`;
+        res.json({ servers });
+    }),
+);
 
-api.post("/settings/mcp", (req, res) => {
-    const userId = req.user.id;
-    const name = String(req.body?.name || "").trim();
-    const endpoint = String(req.body?.endpoint || "").trim();
-    const transport = ["stdio", "http", "sse"].includes(req.body?.transport) ? req.body.transport : "http";
-    if (name.length < 2) throw httpError(400, "Give the MCP server a name.");
-    if (!endpoint) throw httpError(400, "An endpoint or command is required.");
-    const tools = Array.isArray(req.body?.tools) ? req.body.tools.join(",") : String(req.body?.tools || "");
-    const id = newId("mcp");
-    db.prepare(
-        "INSERT INTO mcp_servers (id, user_id, name, transport, endpoint, tools, enabled, created_at, last_ping_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, NULL)",
-    ).run(id, userId, name, transport, endpoint, tools, nowIso());
-    logActivity(userId, "mcp", `Registered MCP server “${name}”.`);
-    res.status(201).json({ server: db.prepare("SELECT * FROM mcp_servers WHERE id = ?").get(id) });
-});
+api.post(
+    "/settings/mcp",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const name = String(req.body?.name || "").trim();
+        const endpoint = String(req.body?.endpoint || "").trim();
+        const transport = ["stdio", "http", "sse"].includes(req.body?.transport) ? req.body.transport : "http";
+        if (name.length < 2) throw httpError(400, "Give the MCP server a name.");
+        if (!endpoint) throw httpError(400, "An endpoint or command is required.");
+        const tools = Array.isArray(req.body?.tools) ? req.body.tools.join(",") : String(req.body?.tools || "");
+        const id = newId("mcp");
+        await sql`
+            INSERT INTO mcp_servers (id, user_id, name, transport, endpoint, tools, enabled, created_at, last_ping_at)
+            VALUES (${id}, ${userId}, ${name}, ${transport}, ${endpoint}, ${tools}, 1, ${nowIso()}, ${null})`;
+        await logActivity(userId, "mcp", `Registered MCP server “${name}”.`);
+        const [server] = await sql`SELECT * FROM mcp_servers WHERE id = ${id}`;
+        res.status(201).json({ server });
+    }),
+);
 
-api.patch("/settings/mcp/:id", (req, res) => {
-    const userId = req.user.id;
-    const server = db.prepare("SELECT * FROM mcp_servers WHERE user_id = ? AND id = ?").get(userId, req.params.id);
-    if (!server) throw httpError(404, "That MCP server is not registered.");
-    const enabled = req.body.enabled == null ? server.enabled : req.body.enabled ? 1 : 0;
-    const tools = req.body.tools == null ? server.tools : String(req.body.tools);
-    db.prepare("UPDATE mcp_servers SET enabled = ?, tools = ? WHERE id = ?").run(enabled, tools, server.id);
-    logActivity(userId, "mcp", `MCP server “${server.name}” ${enabled ? "enabled" : "disabled"}.`);
-    res.json({ server: db.prepare("SELECT * FROM mcp_servers WHERE id = ?").get(server.id) });
-});
+api.patch(
+    "/settings/mcp/:id",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const rows = await sql`SELECT * FROM mcp_servers WHERE user_id = ${userId} AND id = ${req.params.id} LIMIT 1`;
+        const server = rows[0];
+        if (!server) throw httpError(404, "That MCP server is not registered.");
+        const enabled = req.body.enabled == null ? server.enabled : req.body.enabled ? 1 : 0;
+        const tools = req.body.tools == null ? server.tools : String(req.body.tools);
+        await sql`UPDATE mcp_servers SET enabled = ${enabled}, tools = ${tools} WHERE id = ${server.id}`;
+        await logActivity(userId, "mcp", `MCP server “${server.name}” ${enabled ? "enabled" : "disabled"}.`);
+        const [updated] = await sql`SELECT * FROM mcp_servers WHERE id = ${server.id}`;
+        res.json({ server: updated });
+    }),
+);
 
-api.post("/settings/mcp/:id/ping", (req, res) => {
-    const userId = req.user.id;
-    const server = db.prepare("SELECT * FROM mcp_servers WHERE user_id = ? AND id = ?").get(userId, req.params.id);
-    if (!server) throw httpError(404, "That MCP server is not registered.");
-    db.prepare("UPDATE mcp_servers SET last_ping_at = ? WHERE id = ?").run(nowIso(), server.id);
-    res.json({ server: db.prepare("SELECT * FROM mcp_servers WHERE id = ?").get(server.id) });
-});
+api.post(
+    "/settings/mcp/:id/ping",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const rows = await sql`SELECT * FROM mcp_servers WHERE user_id = ${userId} AND id = ${req.params.id} LIMIT 1`;
+        if (!rows.length) throw httpError(404, "That MCP server is not registered.");
+        await sql`UPDATE mcp_servers SET last_ping_at = ${nowIso()} WHERE id = ${rows[0].id}`;
+        const [server] = await sql`SELECT * FROM mcp_servers WHERE id = ${rows[0].id}`;
+        res.json({ server });
+    }),
+);
 
-api.delete("/settings/mcp/:id", (req, res) => {
-    const userId = req.user.id;
-    const server = db.prepare("SELECT * FROM mcp_servers WHERE user_id = ? AND id = ?").get(userId, req.params.id);
-    if (!server) throw httpError(404, "That MCP server is not registered.");
-    db.prepare("DELETE FROM mcp_servers WHERE id = ?").run(server.id);
-    logActivity(userId, "mcp", `Removed MCP server “${server.name}”.`);
-    res.json({ ok: true });
-});
+api.delete(
+    "/settings/mcp/:id",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const rows = await sql`SELECT * FROM mcp_servers WHERE user_id = ${userId} AND id = ${req.params.id} LIMIT 1`;
+        if (!rows.length) throw httpError(404, "That MCP server is not registered.");
+        await sql`DELETE FROM mcp_servers WHERE id = ${rows[0].id}`;
+        await logActivity(userId, "mcp", `Removed MCP server “${rows[0].name}”.`);
+        res.json({ ok: true });
+    }),
+);
 
 /* ------------------------------------------------------------------ *
  *  Activity + audit trail
  * ------------------------------------------------------------------ */
 
-api.get("/activity", (req, res) => {
-    const activity = db.prepare("SELECT * FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 60").all(req.user.id);
-    const audit = db.prepare("SELECT * FROM settings_audit WHERE user_id = ? ORDER BY created_at DESC LIMIT 20").all(req.user.id);
-    res.json({ activity, audit });
-});
+api.get(
+    "/activity",
+    asyncRoute(async (req, res) => {
+        const activity = await sql`SELECT * FROM activity WHERE user_id = ${req.user.id} ORDER BY created_at DESC LIMIT 60`;
+        const audit = await sql`SELECT * FROM settings_audit WHERE user_id = ${req.user.id} ORDER BY created_at DESC LIMIT 20`;
+        res.json({ activity, audit });
+    }),
+);

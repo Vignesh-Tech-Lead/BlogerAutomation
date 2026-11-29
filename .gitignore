@@ -7,3 +7,5 @@ build/
 .env.local
 server/data/
 web/.vite/
+.vercel/
+server/data/

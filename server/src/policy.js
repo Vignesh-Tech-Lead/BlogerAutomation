@@ -1,4 +1,4 @@
-import { db, nowIso } from "./db.js";
+import { sql, nowIso } from "./db.js";
 import { addDays } from "./security.js";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -16,10 +16,16 @@ export const DEFAULT_POLICY = {
     expiry_days: 90,
 };
 
-export function getPasswordPolicy(userId) {
-    const row = db.prepare("SELECT * FROM password_policy WHERE user_id = ?").get(userId);
-    if (!row) return { ...DEFAULT_POLICY, password_changed_at: nowIso() };
-    return row;
+export async function getPasswordPolicy(userId) {
+    const rows = await sql`SELECT * FROM password_policy WHERE user_id = ${userId} LIMIT 1`;
+    if (!rows.length) return { ...DEFAULT_POLICY, password_changed_at: nowIso() };
+    return rows[0];
+}
+
+/** Server-side fail-fast for user input outside the allowed ranges. */
+export function assertUserId(userId) {
+    if (!Number.isInteger(Number(userId))) throw httpError(401, "Sign in to continue.");
+    return Number(userId);
 }
 
 const SYMBOL_RE = /[^A-Za-z0-9]/;
@@ -91,10 +97,6 @@ export function normalizePolicyInput(input) {
     if (!Number.isInteger(expiryDays) || expiryDays < 0 || expiryDays > 730) {
         throw httpError(400, "Password expiry must be between 0 and 730 days (0 = never expires).");
     }
-    const flags = ["require_upper", "require_lower", "require_number", "require_symbol"];
-    for (const flag of flags) {
-        if (flag === "require_lower" || flag === "require_upper") continue;
-    }
     const normalized = {
         min_length: minLength,
         require_upper: input.require_upper ? 1 : 0,
@@ -103,7 +105,7 @@ export function normalizePolicyInput(input) {
         require_symbol: input.require_symbol ? 1 : 0,
         expiry_days: expiryDays,
     };
-    const enabledCount = ["require_upper", "require_lower", "require_number", "require_symbol"].filter((k) => normalized[k]).length;
+    const enabledCount = ["require_upper", "require_lower", "require_number", "require_symbol"].filter((key) => normalized[key]).length;
     if (enabledCount === 0 && minLength < 12) {
         throw httpError(400, "Without character rules the minimum length must be at least 12 characters.");
     }
@@ -111,7 +113,7 @@ export function normalizePolicyInput(input) {
 }
 
 /* ------------------------------------------------------------------ *
- *  Recycle policy  (core of the product)
+ *  Recycle policy (core of the product)
  * ------------------------------------------------------------------ *
  *  The user chooses a recycle period in days (1 – 365). The day a post is
  *  published we stamp  unpublish_at = published_at + recycle period.
@@ -126,9 +128,9 @@ export const DEFAULT_API_SETTINGS = {
     grace_period_days: 3,
 };
 
-export function getApiSettings(userId) {
-    const row = db.prepare("SELECT * FROM api_settings WHERE user_id = ?").get(userId);
-    return row ? { ...row } : { ...DEFAULT_API_SETTINGS, updated_at: nowIso() };
+export async function getApiSettings(userId) {
+    const rows = await sql`SELECT * FROM api_settings WHERE user_id = ${userId} LIMIT 1`;
+    return rows.length ? rows[0] : { ...DEFAULT_API_SETTINGS, updated_at: nowIso() };
 }
 
 export function normalizeApiSettings(input) {
@@ -156,38 +158,38 @@ export function computeUnpublishAt(publishedAt, recyclePeriodDays) {
  * Re-stamps every live post when the recycle period changes, so a new period
  * applies to content that is already published.
  */
-export function restampUnpublishDates(userId, recyclePeriodDays) {
-    const rows = db.prepare("SELECT id, published_at FROM posts WHERE user_id = ? AND status = 'published' AND published_at IS NOT NULL").all(userId);
-    const update = db.prepare("UPDATE posts SET unpublish_at = ? WHERE id = ?");
+export async function restampUnpublishDates(userId, recyclePeriodDays) {
+    const rows = await sql`
+        SELECT id, published_at FROM posts
+        WHERE user_id = ${userId} AND status = 'published' AND published_at IS NOT NULL`;
     for (const row of rows) {
-        update.run(computeUnpublishAt(row.published_at, recyclePeriodDays), row.id);
+        await sql`UPDATE posts SET unpublish_at = ${computeUnpublishAt(row.published_at, recyclePeriodDays)} WHERE id = ${row.id}`;
     }
     return rows.length;
 }
 
 /**
  * The scheduler. Runs on every dashboard/settings read plus on an interval.
- *  1. published posts whose recycle date has passed → recycled
- *  2. recycled/published posts with a stale or missing date → repaired
+ * Published posts whose recycle date has passed are moved to recycled.
  */
-export function runRecycleSweep(userId) {
-    const settings = getApiSettings(userId);
+export async function runRecycleSweep(userId) {
+    const settings = await getApiSettings(userId);
     const now = Date.now();
     const nowIsoValue = nowIso();
     const recycled = [];
 
-    const live = db.prepare("SELECT * FROM posts WHERE user_id = ? AND status = 'published'").all(userId);
-    const update = db.prepare(
-        `UPDATE posts SET status = 'recycled', recycled_at = ?, unpublish_at = ?, sync_platforms = '' WHERE id = ?`,
-    );
-    const logActivity = db.prepare("INSERT INTO activity (user_id, kind, message, post_id, created_at) VALUES (?, ?, ?, ?, ?)");
+    const live = await sql`
+        SELECT * FROM posts
+        WHERE user_id = ${userId} AND status = 'published' AND unpublish_at IS NOT NULL`;
 
     for (const post of live) {
-        if (!post.unpublish_at) continue;
         const due = new Date(post.unpublish_at).getTime();
         if (settings.auto_recycle_enabled && now >= due) {
-            update.run(nowIsoValue, post.unpublish_at, post.id);
-            logActivity.run(
+            await sql`
+                UPDATE posts
+                SET status = 'recycled', recycled_at = ${nowIsoValue}, unpublish_at = ${post.unpublish_at}, sync_platforms = ''
+                WHERE id = ${post.id}`;
+            await logActivity(
                 userId,
                 "recycled",
                 `"${post.title}" reached its ${settings.recycle_period_days}-day recycle period and was removed from your platform.`,
@@ -198,11 +200,11 @@ export function runRecycleSweep(userId) {
         }
     }
 
-    // "Recycled" queue: posts held before deletion/long-term archive.
-    // We only report what is scheduled in the next day, the UI uses this to warn.
-    const upcoming = db
-        .prepare("SELECT * FROM posts WHERE user_id = ? AND status = 'published' AND unpublish_at IS NOT NULL")
-        .all(userId)
+    const upcoming = (
+        await sql`
+            SELECT * FROM posts
+            WHERE user_id = ${userId} AND status = 'published' AND unpublish_at IS NOT NULL`
+    )
         .map((post) => ({
             ...post,
             days_left: Math.max(0, Math.ceil((new Date(post.unpublish_at).getTime() - now) / DAY)),
@@ -227,11 +229,9 @@ export function annotateKey(key, settings) {
     return { ...key, secret_hash: undefined, days_left: daysLeft, state };
 }
 
-export function sweepApiKeys(userId, settings) {
-    return db
-        .prepare("SELECT * FROM api_keys WHERE user_id = ? ORDER BY created_at DESC")
-        .all(userId)
-        .map((key) => annotateKey(key, settings));
+export async function sweepApiKeys(userId, settings) {
+    const rows = await sql`SELECT * FROM api_keys WHERE user_id = ${userId} ORDER BY created_at DESC`;
+    return rows.map((key) => annotateKey(key, settings));
 }
 
 /* ------------------------------------------------------------------ *
@@ -245,21 +245,14 @@ export function httpError(status, message, extra = {}) {
     return error;
 }
 
-export function logActivity(userId, kind, message, postId = null) {
-    db.prepare("INSERT INTO activity (user_id, kind, message, post_id, created_at) VALUES (?, ?, ?, ?, ?)").run(
-        userId,
-        kind,
-        message,
-        postId,
-        nowIso(),
-    );
+export async function logActivity(userId, kind, message, postId = null, createdAt = nowIso()) {
+    await sql`
+        INSERT INTO activity (user_id, kind, message, post_id, created_at)
+        VALUES (${userId}, ${kind}, ${message}, ${postId}, ${createdAt})`;
 }
 
-export function logSettingsAudit(userId, section, summary) {
-    db.prepare("INSERT INTO settings_audit (user_id, section, summary, created_at) VALUES (?, ?, ?, ?)").run(
-        userId,
-        section,
-        summary,
-        nowIso(),
-    );
+export async function logSettingsAudit(userId, section, summary) {
+    await sql`
+        INSERT INTO settings_audit (user_id, section, summary, created_at)
+        VALUES (${userId}, ${section}, ${summary}, ${nowIso()})`;
 }

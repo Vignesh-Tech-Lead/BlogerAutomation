@@ -13,9 +13,18 @@
     "dev:web": "npm --workspace web run dev",
     "build": "npm --workspace web run build",
     "start": "npm --workspace server run start",
-    "smoke": "bash scripts/smoke-test.sh"
+    "smoke": "bash scripts/smoke-test.sh",
+    "dev:api": "npm --workspace server run dev",
+    "db:migrate": "node scripts/migrate.mjs",
+    "db:seed": "node scripts/seed.mjs",
+    "vercel:build": "npm --workspace web run build",
+    "db:reset": "node scripts/reset-db.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.6"
   }
 }

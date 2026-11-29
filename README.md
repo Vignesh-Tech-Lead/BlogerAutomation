@@ -2,7 +2,7 @@
 
 A complete blog post automation application: a split-screen login with real backend password validation, a colourful analytics dashboard, a post pipeline, linked publishing platforms, and a settings area where you plan your **password policy**, **MCP servers** and the **API recycle period**.
 
-Built with **React 19 + Vite + TypeScript + Tailwind CSS v4** and the **[Untitled UI React](https://github.com/untitleduico/react)** component library. The backend is a small **Express + SQLite** API (Node's built-in `node:sqlite`, no native build step).
+Built with **React 19 + Vite + TypeScript + Tailwind CSS v4** and the **[Untitled UI React](https://github.com/untitleduico/react)** component library. The backend is an **Express** API on **Supabase Postgres**, deployed as a Vercel serverless function.
 
 ---
 
@@ -15,7 +15,7 @@ That is exactly how it works:
 1. You set a **recycle period in days** (1 – 365) in **Settings → API recycle period**.
 2. When a post is published, the server stamps it with
    `unpublish_at = published_at + recycle period`.
-3. A scheduler runs on the server **every 60 seconds** (and on every dashboard load). Any published post whose `unpublish_at` has passed is moved to **recycled** — it is removed from your platform automatically.
+3. A scheduler runs **on every dashboard load** and from a **scheduled `/api/cron/recycle` job** (every 60s in local dev, hourly via Vercel Cron in production). Any published post whose `unpublish_at` has passed is moved to **recycled** — it is removed from your platform automatically.
 4. Recycled posts are never deleted. They stay in **My Blogs → Recycled**, where you can **restore** them to drafts and republish (which starts a brand new period).
 5. Changing the period **re-stamps every live post** immediately, so the new window applies to content that is already published. The settings screen previews the exact removal date for each live post before you save.
 6. The same window drives the **API recycle period**: every API key expires at the end of the period and is flagged for rotation before then.
@@ -45,21 +45,42 @@ Untitled UI React components used (vendored into `web/src/components`, as the li
 
 ## Run it
 
+### 1. Database (Supabase Postgres)
+
+Create a Supabase project and copy **Project Settings → Database → Connection string → Transaction pooler**:
+
 ```bash
-npm install          # installs both workspaces
+export DATABASE_URL="postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres"
+```
+
+Any Postgres works for local development, for example
+`docker run --rm -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:16` with
+`DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres`.
+
+The schema is created automatically on the first API request (idempotent
+`CREATE TABLE IF NOT EXISTS` bootstrap). You can also do it explicitly:
+
+```bash
+npm run db:migrate   # create the 10 tables + enable RLS
+npm run db:seed      # seed the demo workspace
+npm run db:reset     # drop everything and re-create an empty schema
+```
+
+### 2. App
+
+```bash
+npm install
 npm run dev          # API on :4000 + Vite on :5173
 ```
 
 Open <http://localhost:5173>.
 
-**Demo account**
+**Demo account** (created by the seed)
 
 ```
 email:    demo@blogflow.app
 password: BlogFlow@2026
 ```
-
-The demo workspace is seeded on first boot with 14 posts across every status, 6 linked platforms, 3 MCP servers, 4 API keys and a recycle period of 30 days.
 
 ### Other scripts
 
@@ -67,42 +88,50 @@ The demo workspace is seeded on first boot with 14 posts across every status, 6 
 npm run dev:server   # API only (node --watch)
 npm run dev:web      # frontend only
 npm run build        # production build of the SPA
-npm start            # API + built SPA on :4000
+npm run smoke        # 23-case API test suite (needs a running API)
 ```
 
-Production build then `npm start` serves the compiled app from the Express server at <http://localhost:4000>.
+### Deploy to Vercel
+
+See [DEPLOYMENT.md](./DEPLOYMENT.md). In short: import the repo, set
+`DATABASE_URL` (Supabase pooler URI) and optionally `CRON_SECRET`, and deploy.
+`vercel.json` routes `/api/(.*)` to the Express app in `api/index.js`, serves
+`web/dist`, and registers the hourly recycle cron.
 
 ### Configuration
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `PORT` | `4000` | API port (Vite proxies `/api` to it) |
-| `BLOGFLOW_DATA_DIR` | `server/data` | Where `blogflow.db` is written |
-| `BLOGFLOW_DB` | – | Explicit SQLite file path |
-
-Delete `server/data/` to reset the workspace; it is re-seeded on next start.
-
----
+| `DATABASE_URL` | – | **Supabase/Postgres connection string** (required) |
+| `PORT` | `4000` | API port for local dev |
+| `CRON_SECRET` | – | Protects `/api/cron/recycle` |
+| `PG_POOL_MAX` | `4` | Pool size per serverless instance |
 
 ## Project layout
 
 ```
+api/
+  index.js             Vercel serverless entry → Express app (all /api routes)
+  cron/recycle.js      Scheduled recycle sweep invoked by Vercel Cron
 server/
-  src/index.js         Express app, static hosting, recycle scheduler (every 60s)
-  src/db.js            SQLite schema (node:sqlite)
+  src/app.js           Express app: JSON, cookie auth, schema bootstrap, routes
+  src/index.js         Local dev server + 60s in-process recycle scheduler
+  src/db.js            Supabase Postgres pool (ISO timestamp parsing)
+  src/schema.js        Idempotent DDL for 10 tables + row level security
   src/security.js      scrypt hashing, session tokens, API key generation
-  src/policy.js        password policy validation + recycle engine + API key lifecycle
+  src/policy.js        password policy + recycle engine + API key lifecycle
   src/routes-auth.js   register / login / logout / me / change-password
-  src/routes-api.js    posts, linked apps, settings (policy, recycle, MCP, keys), activity
+  src/routes-api.js    posts, linked apps, settings (policy, recycle, MCP, keys)
   src/seed.js          demo workspace
+scripts/               migrate / seed / reset / backdate / smoke-test
 web/
   src/App.tsx          routes + guards
   src/lib/api.ts       typed API client
-  src/lib/auth.tsx     session context
   src/components/base  Untitled UI React components (vendored)
   src/components/app   app shell, cards, widgets, modal
   src/pages/auth/LoginPage.tsx
   src/pages/app/{Dashboard,Blogs,MyBlogs,LinkedApplications,Settings}.tsx
+vercel.json            build, rewrites, cron, security headers
 ```
 
 ## API surface (all under `/api`)
@@ -126,7 +155,8 @@ Authenticate machine-to-machine calls with `x-api-key: bf_live_…` (keys are st
 ## Security notes
 
 - scrypt password hashing (N=16384, r=8, p=1) with a random 16-byte salt per password.
-- Sessions use random 32-byte tokens stored **hashed** in SQLite, delivered as `HttpOnly`, `SameSite=Lax` cookies.
+- Sessions use random 32-byte tokens stored **hashed** in Postgres, delivered as `HttpOnly`, `SameSite=Lax` cookies.
+- All ten Supabase tables have **row level security enabled** with no policies, so the public anon key cannot read or write anything; the browser only ever talks to the API.
 - Login rate limiting per IP + email.
 - The password policy is enforced **only on the server**; the UI merely previews it.
 - API keys are shown once, stored as SHA-256 hashes.

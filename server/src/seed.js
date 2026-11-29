@@ -1,6 +1,6 @@
-import { db, nowIso } from "./db.js";
-import { createApiSecret, addDays, newId, hashPassword, sha256 } from "./security.js";
-import { DEFAULT_POLICY } from "./policy.js";
+import { sql, nowIso } from "./db.js";
+import { addDays, createApiSecret, hashPassword, newId, sha256 } from "./security.js";
+import { DEFAULT_POLICY, computeUnpublishAt, getApiSettings } from "./policy.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 const ago = (days, hours = 0) => new Date(Date.now() - days * DAY - hours * 60 * 60 * 1000).toISOString();
@@ -245,87 +245,62 @@ const MCP_SERVERS = [
     },
 ];
 
-export function seed() {
-    const existing = db.prepare("SELECT id FROM users WHERE email = ?").get(DEMO_EMAIL);
-    if (existing) return { created: false, userId: existing.id };
+/**
+ * Seeds a demo workspace. Idempotent: returns early when the demo user exists.
+ */
+export async function seed() {
+    const existing = await sql`SELECT id FROM users WHERE email = ${DEMO_EMAIL} LIMIT 1`;
+    if (existing.length) return { created: false, userId: existing[0].id };
 
     const now = nowIso();
-    const info = db
-        .prepare("INSERT INTO users (name, email, password_hash, created_at, last_login_at) VALUES (?, ?, ?, ?, ?)")
-        .run("Vignesh R", DEMO_EMAIL, hashPassword(DEMO_PASSWORD), now, null);
-    const userId = Number(info.lastInsertRowid);
+    const [user] = await sql`
+        INSERT INTO users (name, email, password_hash, created_at)
+        VALUES (${"Vignesh R"}, ${DEMO_EMAIL}, ${hashPassword(DEMO_PASSWORD)}, ${now})
+        ON CONFLICT (email) DO NOTHING
+        RETURNING id`;
+    if (!user) return { created: false, userId: null };
+    const userId = user.id;
 
-    db.prepare(
-        `INSERT INTO password_policy (user_id, min_length, require_upper, require_lower, require_number, require_symbol, expiry_days, password_changed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-        userId,
-        DEFAULT_POLICY.min_length,
-        DEFAULT_POLICY.require_upper,
-        DEFAULT_POLICY.require_lower,
-        DEFAULT_POLICY.require_number,
-        DEFAULT_POLICY.require_symbol,
-        90,
-        now,
-    );
+    await sql`
+        INSERT INTO password_policy (user_id, min_length, require_upper, require_lower, require_number, require_symbol, expiry_days, password_changed_at)
+        VALUES (${userId}, ${DEFAULT_POLICY.min_length}, ${DEFAULT_POLICY.require_upper}, ${DEFAULT_POLICY.require_lower}, ${DEFAULT_POLICY.require_number}, ${DEFAULT_POLICY.require_symbol}, 90, ${now})`;
 
-    db.prepare(
-        "INSERT INTO api_settings (user_id, recycle_period_days, auto_recycle_enabled, grace_period_days, updated_at) VALUES (?, ?, ?, ?, ?)",
-    ).run(userId, 30, 1, 3, now);
+    await sql`
+        INSERT INTO api_settings (user_id, recycle_period_days, auto_recycle_enabled, grace_period_days, updated_at)
+        VALUES (${userId}, 30, 1, 3, ${now})`;
 
-    const insertPost = db.prepare(
-        `INSERT INTO posts (id, user_id, title, slug, excerpt, content, category, tags, cover, status, author, views, word_count,
-            created_at, updated_at, published_at, unpublish_at, recycled_at, sync_platforms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
+    const settings = await getApiSettings(userId);
 
     for (const post of POSTS) {
         const publishedAt = post.publishedDaysAgo != null ? ago(post.publishedDaysAgo) : null;
-        const unpublishAt =
-            post.status === "published" && publishedAt
-                ? new Date(new Date(publishedAt).getTime() + 30 * DAY).toISOString()
-                : null;
+        const unpublishAt = post.status === "published" && publishedAt ? computeUnpublishAt(publishedAt, settings.recycle_period_days) : null;
         const scheduledAt = post.scheduledInDays != null ? ahead(post.scheduledInDays) : null;
-        insertPost.run(
-            newId("post"),
-            userId,
-            post.title,
-            slugify(post.title),
-            post.excerpt,
-            post.content,
-            post.category,
-            post.tags,
-            post.cover,
-            post.status,
-            "Vignesh R",
-            post.views,
-            post.content.split(/\s+/).length,
-            post.publishedDaysAgo != null ? publishedAt : ago(3),
-            publishedAt || now,
-            scheduledAt || publishedAt,
-            unpublishAt,
-            post.status === "recycled" ? ago(2) : null,
-            post.status === "published" ? "WordPress,Medium,Dev.to" : "",
-        );
+        await sql`
+            INSERT INTO posts (id, user_id, title, slug, excerpt, content, category, tags, cover, status, author, views, word_count,
+                created_at, updated_at, published_at, unpublish_at, recycled_at, sync_platforms)
+            VALUES (
+                ${newId("post")}, ${userId}, ${post.title}, ${slugify(post.title)}, ${post.excerpt}, ${post.content},
+                ${post.category}, ${post.tags}, ${post.cover}, ${post.status}, ${"Vignesh R"}, ${post.views},
+                ${post.content.split(/\s+/).length}, ${post.publishedDaysAgo != null ? publishedAt : ago(3)},
+                ${publishedAt || now}, ${scheduledAt || publishedAt}, ${unpublishAt},
+                ${post.status === "recycled" ? ago(2) : null},
+                ${post.status === "published" ? "WordPress,Medium,Dev.to" : ""}
+            )`;
     }
 
-    const insertApp = db.prepare(
-        "INSERT INTO linked_applications (id, user_id, platform, account, status, auto_publish, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    );
-    LINKED_APPS.forEach((app, index) => {
-        insertApp.run(newId("app"), userId, app.platform, app.account, app.status, app.auto_publish, ago(40 - index * 3));
-    });
+    for (const [index, app] of LINKED_APPS.entries()) {
+        await sql`
+            INSERT INTO linked_applications (id, user_id, platform, account, status, auto_publish, created_at)
+            VALUES (${newId("app")}, ${userId}, ${app.platform}, ${app.account}, ${app.status}, ${app.auto_publish}, ${ago(40 - index * 3)})`;
+    }
 
-    const insertMcp = db.prepare(
-        "INSERT INTO mcp_servers (id, user_id, name, transport, endpoint, tools, enabled, created_at, last_ping_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    );
-    MCP_SERVERS.forEach((server, index) => {
-        insertMcp.run(newId("mcp"), userId, server.name, server.transport, server.endpoint, server.tools, server.enabled, ago(30 - index), server.last_ping_at);
-    });
+    for (const [index, server] of MCP_SERVERS.entries()) {
+        await sql`
+            INSERT INTO mcp_servers (id, user_id, name, transport, endpoint, tools, enabled, created_at, last_ping_at)
+            VALUES (${newId("mcp")}, ${userId}, ${server.name}, ${server.transport}, ${server.endpoint},
+                    ${server.tools}, ${server.enabled}, ${ago(30 - index)}, ${server.last_ping_at})`;
+    }
 
-    const insertKey = db.prepare(
-        "INSERT INTO api_keys (id, user_id, name, prefix, secret_hash, scopes, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    );
     const keySpecs = [
         { name: "Production publisher", scopes: "posts:write,posts:read,media:write", created: 16, expires: 14, revoked: null },
         { name: "CI sync worker", scopes: "posts:read,settings:read", created: 25, expires: 5, revoked: null },
@@ -334,23 +309,30 @@ export function seed() {
     ];
     for (const spec of keySpecs) {
         const { prefix, secret } = createApiSecret();
-        insertKey.run(newId("key"), userId, spec.name, prefix, sha256(secret), spec.scopes, ago(spec.created), ahead(spec.expires), spec.revoked);
+        await sql`
+            INSERT INTO api_keys (id, user_id, name, prefix, secret_hash, scopes, created_at, expires_at, revoked_at)
+            VALUES (${newId("key")}, ${userId}, ${spec.name}, ${prefix}, ${sha256(secret)}, ${spec.scopes},
+                    ${ago(spec.created)}, ${ahead(spec.expires)}, ${spec.revoked})`;
     }
 
-    const insertActivity = db.prepare(
-        "INSERT INTO activity (user_id, kind, message, post_id, created_at) VALUES (?, ?, ?, ?, ?)",
-    );
-    insertActivity.run(userId, "published", "Published “Small Automations, Compounding Results” to 3 platforms.", null, ago(2));
-    insertActivity.run(userId, "recycled", "“A Teardown of 20 Landing Pages” reached its 30-day recycle period and was archived.", null, ago(4));
-    insertActivity.run(userId, "mcp", "Post Insights MCP server answered 42 tool calls.", null, ago(5));
-    insertActivity.run(userId, "apikey", "API key “CI sync worker” enters rotation in 5 days.", null, ago(6));
-    insertActivity.run(userId, "linked", "Ghost connection needs re-authentication.", null, ago(7));
+    const activity = [
+        ["published", "Published “Small Automations, Compounding Results” to 3 platforms.", 2],
+        ["recycled", "“A Teardown of 20 Landing Pages” reached its 30-day recycle period and was archived.", 4],
+        ["mcp", "Post Insights MCP server answered 42 tool calls.", 5],
+        ["apikey", "API key “CI sync worker” enters rotation in 5 days.", 6],
+        ["linked", "Ghost connection needs re-authentication.", 7],
+    ];
+    for (const [kind, message, daysAgo] of activity) {
+        await sql`
+            INSERT INTO activity (user_id, kind, message, post_id, created_at)
+            VALUES (${userId}, ${kind}, ${message}, ${null}, ${ago(daysAgo)})`;
+    }
 
-    db.prepare(
-        "INSERT INTO settings_audit (user_id, section, summary, created_at) VALUES (?, ?, ?, ?)",
-    ).run(userId, "recycle", "Recycle period set to 30 days · auto-recycle on", ago(18));
+    await sql`
+        INSERT INTO settings_audit (user_id, section, summary, created_at)
+        VALUES (${userId}, ${"recycle"}, ${"Recycle period set to 30 days · auto-recycle on"}, ${ago(18)})`;
 
     return { created: true, userId };
 }
 
-export { slugify };
+export { slugify, addDays };

@@ -1,128 +1,58 @@
-import { DatabaseSync } from "node:sqlite";
-import { mkdirSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import postgres from "postgres";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = process.env.BLOGFLOW_DATA_DIR || path.join(__dirname, "..", "data");
-mkdirSync(dataDir, { recursive: true });
+/**
+ * Supabase Postgres connection pool.
+ *
+ * Uses the Supabase connection string (Project Settings → Database → Connection
+ * string → "Transaction pooler" for serverless). Locally you can point
+ * DATABASE_URL at any Postgres instance, including `docker run postgres`.
+ */
+const connectionString =
+    process.env.DATABASE_URL ||
+    process.env.SUPABASE_DB_URL ||
+    "postgres://postgres:postgres@127.0.0.1:5432/postgres";
 
-export const db = new DatabaseSync(process.env.BLOGFLOW_DB || path.join(dataDir, "blogflow.db"));
+// Local/dev Postgres (socket or loopback) does not use TLS; Supabase always does.
+const isLocal = /127\.0\.0\.1|localhost|host=\/|\/tmp\//.test(connectionString);
 
-db.exec("PRAGMA journal_mode = WAL;");
-db.exec("PRAGMA foreign_keys = ON;");
+/**
+ * Postgres hands back `Date` objects for timestamp columns. The API contract
+ * (and the React client) expects ISO-8601 strings everywhere, so parse both
+ * timestamp OIDs straight into ISO strings.
+ */
+export const toIso = (value) => {
+    if (value === null || value === undefined) return null;
+    if (value instanceof Date) return value.toISOString();
+    let text = String(value).trim().replace(" ", "T");
+    // Postgres may emit a hours-only offset ("+00"); normalise it to "+00:00".
+    text = text.replace(/([+-]\d{2})$/, "$1:00");
+    const hasZone = /[zZ]$|[+-]\d{2}:\d{2}$/.test(text);
+    const date = new Date(hasZone ? text : `${text}Z`);
+    return Number.isNaN(date.getTime()) ? String(value) : date.toISOString();
+};
 
-db.exec(`
-CREATE TABLE IF NOT EXISTS users (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    name          TEXT NOT NULL,
-    email         TEXT NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL,
-    created_at    TEXT NOT NULL,
-    last_login_at TEXT
-);
+const isoType = (oid) => ({
+    to: oid,
+    from: [oid],
+    serialize: (value) => String(value),
+    parse: toIso,
+});
 
-CREATE TABLE IF NOT EXISTS sessions (
-    token_hash  TEXT PRIMARY KEY,
-    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    created_at  TEXT NOT NULL,
-    expires_at  TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS password_policy (
-    user_id          INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    min_length       INTEGER NOT NULL DEFAULT 10,
-    require_upper    INTEGER NOT NULL DEFAULT 1,
-    require_lower    INTEGER NOT NULL DEFAULT 1,
-    require_number   INTEGER NOT NULL DEFAULT 1,
-    require_symbol   INTEGER NOT NULL DEFAULT 1,
-    expiry_days      INTEGER NOT NULL DEFAULT 90,
-    password_changed_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS api_settings (
-    user_id          INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    recycle_period_days INTEGER NOT NULL DEFAULT 30,
-    auto_recycle_enabled INTEGER NOT NULL DEFAULT 1,
-    grace_period_days INTEGER NOT NULL DEFAULT 3,
-    updated_at       TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS api_keys (
-    id          TEXT PRIMARY KEY,
-    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    name        TEXT NOT NULL,
-    prefix      TEXT NOT NULL,
-    secret_hash TEXT NOT NULL,
-    scopes      TEXT NOT NULL,
-    created_at  TEXT NOT NULL,
-    expires_at  TEXT NOT NULL,
-    revoked_at  TEXT
-);
-
-CREATE TABLE IF NOT EXISTS mcp_servers (
-    id         TEXT PRIMARY KEY,
-    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    name       TEXT NOT NULL,
-    transport  TEXT NOT NULL,
-    endpoint   TEXT NOT NULL,
-    tools      TEXT NOT NULL,
-    enabled    INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL,
-    last_ping_at TEXT
-);
-
-CREATE TABLE IF NOT EXISTS linked_applications (
-    id         TEXT PRIMARY KEY,
-    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    platform   TEXT NOT NULL,
-    account    TEXT NOT NULL,
-    status     TEXT NOT NULL DEFAULT 'connected',
-    auto_publish INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS posts (
-    id            TEXT PRIMARY KEY,
-    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    title         TEXT NOT NULL,
-    slug          TEXT NOT NULL,
-    excerpt       TEXT NOT NULL DEFAULT '',
-    content       TEXT NOT NULL DEFAULT '',
-    category      TEXT NOT NULL DEFAULT 'General',
-    tags          TEXT NOT NULL DEFAULT '',
-    cover         TEXT NOT NULL DEFAULT 'violet',
-    status        TEXT NOT NULL DEFAULT 'draft',
-    author        TEXT NOT NULL DEFAULT '',
-    views         INTEGER NOT NULL DEFAULT 0,
-    word_count    INTEGER NOT NULL DEFAULT 0,
-    created_at    TEXT NOT NULL,
-    updated_at    TEXT NOT NULL,
-    published_at  TEXT,
-    unpublish_at  TEXT,
-    recycled_at   TEXT,
-    sync_platforms TEXT NOT NULL DEFAULT ''
-);
-
-CREATE INDEX IF NOT EXISTS idx_posts_user ON posts(user_id);
-CREATE INDEX IF NOT EXISTS idx_posts_status ON posts(user_id, status);
-
-CREATE TABLE IF NOT EXISTS activity (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    kind       TEXT NOT NULL,
-    message    TEXT NOT NULL,
-    post_id    TEXT,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS settings_audit (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    section    TEXT NOT NULL,
-    summary    TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
-`);
+export const sql = postgres(connectionString, {
+    // Supabase's transaction pooler (port 6543) cannot use prepared statements.
+    prepare: isLocal,
+    ssl: isLocal ? false : "require",
+    max: Number(process.env.PG_POOL_MAX || 4),
+    idle_timeout: 20,
+    connect_timeout: 15,
+    transform: { undefined: null },
+    // `CREATE TABLE IF NOT EXISTS` emits a NOTICE per existing object; keep logs clean.
+    onnotice: () => {},
+    types: {
+        timestamptz: isoType(1184),
+        timestamp: isoType(1114),
+        date: isoType(1082),
+    },
+});
 
 export const nowIso = () => new Date().toISOString();
