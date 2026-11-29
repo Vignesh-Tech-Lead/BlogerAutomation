@@ -154,6 +154,11 @@ export async function ensureSchema() {
             redirect_uris TEXT NOT NULL DEFAULT '',
             created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
         )`);
+    // A client created by hand in Settings → MCP servers (ChatGPT's "user-defined
+    // OAuth client" path) may also hold a secret and the ChatGPT callback.
+    await optional(`ALTER TABLE mcp_clients ADD COLUMN IF NOT EXISTS client_secret_hash TEXT`);
+    await optional(`ALTER TABLE mcp_clients ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE`);
+    await optional(`ALTER TABLE mcp_clients ADD COLUMN IF NOT EXISTS created_by TEXT`);
     await optional(`
         CREATE TABLE IF NOT EXISTS mcp_codes (
             code_hash      TEXT PRIMARY KEY,

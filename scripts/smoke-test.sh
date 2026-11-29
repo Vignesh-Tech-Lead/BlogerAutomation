@@ -176,6 +176,31 @@ check "refreshing issues a new access token" 1 "$(echo "$MROT" | jget 'j.access_
 check "a refresh token cannot be replayed" 400 "$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/oauth/token -H "content-type: application/x-www-form-urlencoded" -d "grant_type=refresh_token&refresh_token=$MREFRESH")"
 check "revoking a token stops the connector" 401 "$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/oauth/revoke -H "content-type: application/x-www-form-urlencoded" -d "token=$MAT" > /dev/null; curl -s -o /dev/null -w "%{http_code}" -X POST $B/mcp -H "authorization: Bearer $MAT" -H "$J" -d '{"jsonrpc":"2.0","id":4,"method":"tools/list"}')"
 
+# ChatGPT's form can offer only "User-Defined OAuth Client", so Settings can mint one.
+check "a hand-made OAuth client can be created" 1 "$(curl -s -b /tmp/u.txt -X POST $B/settings/mcp/oauth-clients -H "$J" -d '{"name":"Smoke ChatGPT"}' | jget 'j.client.client_id' | grep -c '^bf_client_')"
+UCLIENT=$(curl -s -b /tmp/u.txt -X POST $B/settings/mcp/oauth-clients -H "$J" -H "content-type: application/json" -d '{"name":"Smoke ChatGPT 2","with_secret":true}')
+UCID=$(echo "$UCLIENT" | jget 'j.client.client_id')
+UCSECRET=$(echo "$UCLIENT" | jget 'j.client_secret')
+check "a confidential hand-made client returns its secret once" 1 "$(echo "$UCSECRET" | grep -c '^bf_secret_')"
+check "hand-made clients are listed" 1 "$(curl -s -b /tmp/u.txt $B/settings/mcp/oauth-clients | jget 'j.clients.filter(c=>c.user_defined).length > 0 ? 1 : 0')"
+# The callback ChatGPT actually uses carries a per-connector id.
+UCK=$(node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))")
+UCCH=$(node -e "console.log(require('crypto').createHash('sha256').update(process.argv[1]).digest('base64url'))" "$UCK")
+UCCB="https://chatgpt.com/aip/g-$STAMP"
+ULOC=$(curl -s -o /dev/null -D - -b /tmp/u.txt -X POST $B/oauth/authorize -H "content-type: application/x-www-form-urlencoded" \
+  -d "client_id=$UCID&redirect_uri=$(node -e "console.log(encodeURIComponent(process.argv[1]))" "$UCCB")&code_challenge=$UCCH&scope=blogflow&decision=approve&state=1" \
+  | grep -i '^location:' | tr -d '\r' | sed 's/^[Ll]ocation: //')
+UCODE=$(echo "$ULOC" | sed -E 's/.*[?&]code=([^&]+).*/\1/')
+check "a ChatGPT connector callback is accepted for it" 1 "$(echo "$ULOC" | grep -c 'code=bf_code_')"
+check "its token exchange needs the secret" 401 "$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/oauth/token -H "content-type: application/x-www-form-urlencoded" \
+  --data-urlencode "grant_type=authorization_code" --data-urlencode "code=$UCODE" \
+  --data-urlencode "redirect_uri=$UCCB" --data-urlencode "client_id=$UCID" --data-urlencode "code_verifier=$UCK")"
+check "and succeeds with it (client_secret_basic)" 200 "$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/oauth/token -u "$UCID:$UCSECRET" -H "content-type: application/x-www-form-urlencoded" \
+  --data-urlencode "grant_type=authorization_code" --data-urlencode "code=$UCODE" \
+  --data-urlencode "redirect_uri=$UCCB" --data-urlencode "code_verifier=$UCK")"
+check "an unrelated https callback is still refused" 400 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt "$B/oauth/authorize?response_type=code&client_id=$UCID&redirect_uri=https%3A%2F%2Fevil.example%2Fcb&code_challenge=$UCCH&code_challenge_method=S256")"
+check "a hand-made client can be removed" true "$(curl -s -b /tmp/u.txt -X DELETE $B/settings/mcp/oauth-clients/$UCID | jget 'String(j.ok)')"
+
 echo "== 15. Library: dev.to / Forem is configured by its API key"
 LIB=$(curl -s -b /tmp/u.txt $B/library)
 check "library lists Forem applications" 1 "$(echo "$LIB" | grep -c '"protocol":"forem"')"

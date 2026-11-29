@@ -25,6 +25,12 @@ CREATE TABLE IF NOT EXISTS mcp_clients (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- A client created by hand in Settings (ChatGPT's "User-Defined OAuth Client"
+-- path) may hold a secret, and belongs to the workspace that made it.
+ALTER TABLE mcp_clients ADD COLUMN IF NOT EXISTS client_secret_hash TEXT;
+ALTER TABLE mcp_clients ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users (id) ON DELETE CASCADE;
+ALTER TABLE mcp_clients ADD COLUMN IF NOT EXISTS created_by TEXT;
+
 CREATE TABLE IF NOT EXISTS mcp_codes (
     code_hash      TEXT PRIMARY KEY,
     user_id        INTEGER     NOT NULL REFERENCES users (id) ON DELETE CASCADE,

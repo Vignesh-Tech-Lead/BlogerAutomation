@@ -50,6 +50,44 @@ const cors = (res) => {
  */
 const s256 = (verifier) => createHash("sha256").update(String(verifier)).digest("base64url");
 
+/**
+ * Callbacks ChatGPT registers for a connector. ChatGPT's own DCR is not available
+ * in its UI yet, so the hand-made "user-defined OAuth client" path has to accept
+ * the redirect it will use — which contains a per-connector id that cannot be
+ * known in advance.
+ */
+const isChatGptCallback = (uri) => {
+    try {
+        const { protocol, hostname, pathname } = new URL(uri);
+        return protocol === "https:" && /(^|\.)chatgpt\.com$/.test(hostname) && /^\/(aip|connector|connectors)\//.test(pathname);
+    } catch {
+        return false;
+    }
+};
+
+/** https, an http loopback (desktop clients), or a ChatGPT connector callback. */
+const allowedRedirect = (uri) => {
+    if (isChatGptCallback(uri)) return true;
+    try {
+        const parsed = new URL(uri);
+        return parsed.protocol === "https:" || ["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname);
+    } catch {
+        return false;
+    }
+};
+
+/**
+ * Does this redirect URI belong to the client? A ChatGPT connector gets a new
+ * callback id each time, so a ChatGPT client accepts any ChatGPT connector
+ * callback; a client made by hand in Settings lists its callbacks explicitly.
+ */
+const redirectMatches = (client, uri) => {
+    const registered = String(client?.redirect_uris ?? "").split(" ").filter(Boolean);
+    if (registered.includes(uri)) return true;
+    const chatgptClient = registered.some(isChatGptCallback) || String(client?.client_name ?? "").toLowerCase().includes("chatgpt");
+    return chatgptClient && isChatGptCallback(uri);
+};
+
 const escapeHtml = (value) =>
     String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 
@@ -114,6 +152,26 @@ async function exchangeRefreshToken(refreshToken, clientId) {
     return issueTokens({ userId: grant.user_id, clientId: grant.client_id, scope: grant.scope, clientName: grant.client_name });
 }
 
+/**
+ * A client secret, sent either as `client_secret` in the body or as HTTP Basic
+ * (RFC 6749 §2.3.1). Only a client made by hand in Settings has one.
+ */
+function clientSecretMatches(req, client) {
+    const body = req.body ?? {};
+    let secret = body.client_secret ? String(body.client_secret) : "";
+    // client_secret_basic sends the pair in the Authorization header and may omit
+    // client_id from the body, so check the header whenever no body secret came.
+    if (!secret) {
+        const header = String(req.get("authorization") || "");
+        if (header.startsWith("Basic ")) {
+            const decoded = Buffer.from(header.slice(6), "base64").toString("utf8");
+            const index = decoded.indexOf(":");
+            if (index > -1) secret = decodeURIComponent(decoded.slice(index + 1));
+        }
+    }
+    return Boolean(secret) && sha256(secret) === client.client_secret_hash;
+}
+
 async function issueTokens({ userId, clientId, scope, clientName }) {
     const access = `bf_mcp_${randomToken(32)}`;
     const refresh = `bf_ref_${randomToken(32)}`;
@@ -164,30 +222,26 @@ oauthRouter.post(
         cors(res);
         const body = req.body ?? {};
         const redirectUris = Array.isArray(body.redirect_uris) ? body.redirect_uris.filter(Boolean) : [];
-        // Only https (or loopback for a desktop client) may receive a code.
-        const bad = redirectUris.find((uri) => {
-            try {
-                const parsed = new URL(uri);
-                const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname);
-                return parsed.protocol !== "https:" && !loopback;
-            } catch {
-                return true;
-            }
-        });
-        if (!redirectUris.length || bad) {
+        if (!redirectUris.length || redirectUris.some((uri) => !allowedRedirect(uri))) {
             return res.status(400).json({ error: "invalid_redirect_uri", error_description: "Provide https redirect URIs (or an http loopback URI)." });
         }
+        // A client may ask for a secret (client_secret_basic / client_secret_post);
+        // everything ChatGPT registers dynamically today is a public client.
+        const wantsSecret = ["client_secret_basic", "client_secret_post"].includes(String(body.token_endpoint_auth_method ?? ""));
         const clientId = `bf_client_${randomToken(12)}`;
+        const clientSecret = wantsSecret ? `bf_secret_${randomToken(24)}` : "";
         await sql`
-            INSERT INTO mcp_clients (client_id, client_name, redirect_uris, created_at)
-            VALUES (${clientId}, ${String(body.client_name ?? "MCP client").slice(0, 120)}, ${redirectUris.join(" ")}, ${nowIso()})`;
+            INSERT INTO mcp_clients (client_id, client_name, redirect_uris, client_secret_hash, created_at)
+            VALUES (${clientId}, ${String(body.client_name ?? "MCP client").slice(0, 120)}, ${redirectUris.join(" ")},
+                ${clientSecret ? sha256(clientSecret) : null}, ${nowIso()})`;
         res.status(201).json({
             client_id: clientId,
             client_name: body.client_name ?? "MCP client",
             redirect_uris: redirectUris,
             grant_types: ["authorization_code", "refresh_token"],
             response_types: ["code"],
-            token_endpoint_auth_method: "none",
+            token_endpoint_auth_method: wantsSecret ? String(body.token_endpoint_auth_method) : "none",
+            ...(clientSecret ? { client_secret: clientSecret } : {}),
             scope: SCOPE,
         });
     }),
@@ -250,13 +304,12 @@ oauthRouter.get(
 
         const rows = await sql`SELECT * FROM mcp_clients WHERE client_id = ${String(clientId ?? "")} LIMIT 1`;
         const client = rows[0];
-        const registered = client ? String(client.redirect_uris).split(" ").filter(Boolean) : [];
         const reject = (message) =>
             res.status(400).send(consentPage({ action, params: {}, user: req.user, clientName: client?.client_name, error: message }));
 
         if (type !== "code") return reject("This server only supports response_type=code.");
         if (!client) return reject("That client is not registered. Add the connector again from ChatGPT.");
-        if (!redirectUri || !registered.includes(String(redirectUri))) return reject("That redirect address is not registered for this client.");
+        if (!redirectUri || !redirectMatches(client, String(redirectUri))) return reject("That redirect address is not registered for this client.");
         if (method !== "S256" || !challenge) return reject("PKCE with S256 is required.");
         if (!req.user) {
             // Hand back to sign-in without losing the request: the connector will
@@ -294,7 +347,7 @@ oauthRouter.post(
         const rows = await sql`SELECT * FROM mcp_clients WHERE client_id = ${String(body.client_id ?? "")} LIMIT 1`;
         const client = rows[0];
         const redirectUri = String(body.redirect_uri ?? "");
-        if (!client || !String(client.redirect_uris).split(" ").includes(redirectUri)) {
+        if (!client || !redirectMatches(client, redirectUri)) {
             return res.status(400).json({ error: "invalid_request", error_description: "Unknown client or redirect URI." });
         }
         const back = new URL(redirectUri);
@@ -331,7 +384,14 @@ oauthRouter.post(
         res.setHeader("cache-control", "no-store");
 
         if (grantType === "refresh_token") {
-            const tokens = await exchangeRefreshToken(String(params.refresh_token ?? ""), params.client_id ? String(params.client_id) : null);
+            const refreshClientId = params.client_id ? String(params.client_id) : "";
+            if (refreshClientId) {
+                const [row] = await sql`SELECT client_id, client_secret_hash FROM mcp_clients WHERE client_id = ${refreshClientId} LIMIT 1`;
+                if (row?.client_secret_hash && !clientSecretMatches(req, row)) {
+                    return res.status(401).json({ error: "invalid_client", error_description: "The client secret is missing or wrong." });
+                }
+            }
+            const tokens = await exchangeRefreshToken(String(params.refresh_token ?? ""), refreshClientId || null);
             if (!tokens) return res.status(400).json({ error: "invalid_grant", error_description: "The refresh token is not valid." });
             return res.json(tokens);
         }
@@ -359,7 +419,11 @@ oauthRouter.post(
             return res.status(400).json({ error: "invalid_grant", error_description: "The PKCE verifier does not match." });
         }
 
-        const [client] = await sql`SELECT client_name FROM mcp_clients WHERE client_id = ${grant.client_id} LIMIT 1`;
+        const [client] = await sql`SELECT client_id, client_name, client_secret_hash FROM mcp_clients WHERE client_id = ${grant.client_id} LIMIT 1`;
+        // A client created by hand in Settings holds a secret; DCR clients do not.
+        if (client?.client_secret_hash && !clientSecretMatches(req, client)) {
+            return res.status(401).json({ error: "invalid_client", error_description: "The client secret is missing or wrong." });
+        }
         await sql`UPDATE mcp_codes SET used_at = ${nowIso()} WHERE code_hash = ${grant.code_hash}`;
         const tokens = await issueTokens({
             userId: grant.user_id,

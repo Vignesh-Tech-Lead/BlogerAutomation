@@ -175,6 +175,16 @@ export type McpClient = {
     created_at: string;
 };
 
+/** An OAuth client made by hand in Settings (used when ChatGPT's DCR is unavailable). */
+export type McpOAuthClient = {
+    client_id: string;
+    client_name: string;
+    redirect_uris: string;
+    user_defined: boolean;
+    has_secret: boolean;
+    created_at: string;
+};
+
 export type ApiKey = {
     id: string;
     name: string;
@@ -381,6 +391,14 @@ export const api = {
     revokeKey: (id: string) => request<{ ok: true }>(`/settings/api-keys/${id}`, { method: "DELETE" }),
 
     mcpServers: () => request<{ servers: McpServer[]; clients: McpClient[] }>("/settings/mcp"),
+    mcpOauthClients: () => request<{ clients: McpOAuthClient[] }>("/settings/mcp/oauth-clients"),
+    createMcpOauthClient: (body: { name?: string; with_secret?: boolean; redirect_uris?: string[] }) =>
+        request<{ client: { client_id: string; client_name: string; redirect_uris: string[] }; client_secret: string | null }>(
+            "/settings/mcp/oauth-clients",
+            { method: "POST", body: JSON.stringify(body) },
+        ),
+    deleteMcpOauthClient: (clientId: string) =>
+        request<{ ok: true }>(`/settings/mcp/oauth-clients/${clientId}`, { method: "DELETE" }),
     disconnectMcpClient: (id: string) => request<{ ok: true }>(`/settings/mcp/clients/${id}`, { method: "DELETE" }),
     addMcpServer: (body: { name: string; endpoint: string; transport: string; tools?: string }) =>
         request<{ server: McpServer }>("/settings/mcp", { method: "POST", body: JSON.stringify(body) }),

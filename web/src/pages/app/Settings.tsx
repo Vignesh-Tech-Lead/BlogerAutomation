@@ -16,7 +16,7 @@ import { toast } from "sonner";
 import { Checkbox } from "@/components/base/checkbox/checkbox";
 import { Card, CardHeader, PageHeader, SectionHeading, Skeleton, StatusPill } from "@/components/app/ui";
 import { Modal } from "@/components/app/Modal";
-import { api, type ApiEndpoint, type ApiKey, type Invite, type McpClient, type McpServer, type PublishSettings, type RotationChoice } from "@/lib/api";
+import { api, type ApiEndpoint, type ApiKey, type Invite, type McpClient, type McpOAuthClient, type McpServer, type PublishSettings, type RotationChoice } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatDate, formatDateTime, relativeTime, useCopy } from "@/lib/format";
 import { cx } from "@/utils/cx";
@@ -433,6 +433,9 @@ const CONNECT_STEPS = [
 const McpTab = () => {
     const [servers, setServers] = useState<McpServer[] | null>(null);
     const [clients, setClients] = useState<McpClient[] | null>(null);
+    const [oauthClients, setOauthClients] = useState<McpOAuthClient[] | null>(null);
+    const [creating, setCreating] = useState(false);
+    const [made, setMade] = useState<{ clientId: string; secret: string | null } | null>(null);
     const [endpoint, setEndpoint] = useState<ApiEndpoint | null>(null);
     const [open, setOpen] = useState(false);
     const [name, setName] = useState("");
@@ -451,8 +454,29 @@ const McpTab = () => {
             })
             .catch((error) => toast.error(error.message));
 
+    const loadOauthClients = () =>
+        api
+            .mcpOauthClients()
+            .then(({ clients: list }) => setOauthClients(list))
+            .catch(() => setOauthClients([]));
+
+    const createOauthClient = async () => {
+        setCreating(true);
+        try {
+            const result = await api.createMcpOauthClient({ name: "ChatGPT" });
+            setMade({ clientId: result.client.client_id, secret: result.client_secret });
+            toast.success("OAuth client created.");
+            loadOauthClients();
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Could not create the client.");
+        } finally {
+            setCreating(false);
+        }
+    };
+
     useEffect(() => {
         load();
+        loadOauthClients();
         api.endpoint()
             .then(setEndpoint)
             .catch(() => undefined);
@@ -528,6 +552,102 @@ const McpTab = () => {
                         Authentication is OAuth: ChatGPT opens this site so you can sign in and approve, then it acts as you.
                         Publishing tools ask for confirmation in the chat before they run.
                     </Typography>
+                </Stack>
+            </Card>
+
+            <Card>
+                <CardHeader
+                    title="Use your own OAuth client"
+                    action={
+                        <Button variant="outlined" onClick={createOauthClient} disabled={creating}>
+                            {creating ? "Creating…" : "Create client"}
+                        </Button>
+                    }
+                />
+                <Stack spacing={1.5} sx={{ p: 2.5 }}>
+                    <Typography variant="body2" color="text.secondary">
+                        ChatGPT’s OAuth screen may offer only <strong>User-Defined OAuth Client</strong> while Dynamic Client
+                        Registration is marked unavailable. Create a client here and paste its Client ID into that field.
+                    </Typography>
+
+                    {made ? (
+                        <Box sx={{ border: "1px solid", borderColor: "divider", p: 1.5 }}>
+                            <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                                Client ID
+                            </Typography>
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                                <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-all", flex: 1 }}>
+                                    {made.clientId}
+                                </Typography>
+                                <Button size="small" onClick={() => copy(made.clientId)}>
+                                    Copy
+                                </Button>
+                            </Box>
+                            {made.secret ? (
+                                <>
+                                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
+                                        Client secret (shown once)
+                                    </Typography>
+                                    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                                        <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-all", flex: 1 }}>
+                                            {made.secret}
+                                        </Typography>
+                                        <Button size="small" onClick={() => copy(made.secret as string)}>
+                                            Copy
+                                        </Button>
+                                    </Box>
+                                </>
+                            ) : null}
+                            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
+                                In ChatGPT choose Token endpoint auth method <strong>none</strong>, leave Client secret empty, and keep the
+                                discovered Auth and Token URLs.
+                            </Typography>
+                        </Box>
+                    ) : null}
+
+                    {oauthClients === null ? null : oauthClients.length === 0 ? (
+                        <Typography variant="body2" color="text.secondary">
+                            No OAuth client created yet.
+                        </Typography>
+                    ) : (
+                        oauthClients.map((client) => (
+                            <Box
+                                key={client.client_id}
+                                sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 2, py: 1.5, borderTop: "1px solid", borderColor: "divider" }}
+                            >
+                                <Box sx={{ minWidth: 0, flex: 1 }}>
+                                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                                        {client.client_name}
+                                        <Box component="span" sx={{ color: "text.secondary", fontWeight: 400 }}>
+                                            {" "}· {client.has_secret ? "with secret" : "no secret"}
+                                        </Box>
+                                    </Typography>
+                                    <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block", fontFamily: "monospace" }}>
+                                        {client.client_id}
+                                    </Typography>
+                                </Box>
+                                {client.user_defined ? (
+                                    <Button
+                                        size="small"
+                                        color="error"
+                                        onClick={async () => {
+                                            await api.deleteMcpOauthClient(client.client_id);
+                                            toast.success("OAuth client removed.");
+                                            if (made?.clientId === client.client_id) setMade(null);
+                                            loadOauthClients();
+                                            load();
+                                        }}
+                                    >
+                                        Remove
+                                    </Button>
+                                ) : (
+                                    <Typography variant="caption" color="text.secondary">
+                                        registered by a chat client
+                                    </Typography>
+                                )}
+                            </Box>
+                        ))
+                    )}
                 </Stack>
             </Card>
 

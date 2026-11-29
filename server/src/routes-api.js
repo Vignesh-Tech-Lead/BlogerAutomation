@@ -1,6 +1,6 @@
 import express from "express";
 import { sql, nowIso } from "./db.js";
-import { createApiSecret, encryptCredential, newId, sha256 } from "./security.js";
+import { createApiSecret, encryptCredential, newId, randomToken, sha256 } from "./security.js";
 import { APPLICATION_LIBRARY, FOREM_ACCEPT, libraryEntry } from "./library.js";
 import { appApiForKey, normaliseBaseUrl, testApplication, unpublishArticle } from "./forem.js";
 import {
@@ -834,6 +834,74 @@ api.get(
             WHERE user_id = ${userId} AND revoked_at IS NULL AND refresh_expires_at > ${nowIso()}
             ORDER BY created_at DESC`;
         res.json({ servers, clients });
+    }),
+);
+
+/** OAuth clients made by hand, for chat clients whose DCR is not available yet. */
+api.get(
+    "/settings/mcp/oauth-clients",
+    asyncRoute(async (req, res) => {
+        const clients = await sql`
+            SELECT client_id, client_name, redirect_uris, user_id IS NOT NULL AS user_defined, created_at,
+                   client_secret_hash IS NOT NULL AS has_secret
+            FROM mcp_clients
+            WHERE user_id = ${req.user.id} OR user_id IS NULL
+            ORDER BY created_at DESC`;
+        res.json({ clients });
+    }),
+);
+
+/**
+ * Create a client ChatGPT can be given by hand: "User-Defined OAuth Client" in
+ * its form, which asks for a Client ID (and, if used, a secret).
+ */
+api.post(
+    "/settings/mcp/oauth-clients",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const name = String(req.body?.name || "ChatGPT").trim().slice(0, 120) || "ChatGPT";
+        const withSecret = Boolean(req.body?.with_secret);
+        const redirects = (Array.isArray(req.body?.redirect_uris) ? req.body.redirect_uris : [])
+            .map((uri) => String(uri).trim())
+            .filter(Boolean);
+        // ChatGPT hands out a per-connector callback; accepting the ChatGPT callback
+        // shape is what makes the hand-made client usable. A custom https callback
+        // entered by the person is kept too.
+        if (!redirects.length) redirects.push("https://chatgpt.com/aip/g-callback");
+        const bad = redirects.find((uri) => {
+            try {
+                const parsed = new URL(uri);
+                return parsed.protocol !== "https:";
+            } catch {
+                return true;
+            }
+        });
+        if (bad) throw httpError(400, `“${bad}” is not an https address.`);
+
+        const clientId = `bf_client_${randomToken(12)}`;
+        const clientSecret = withSecret ? `bf_secret_${randomToken(24)}` : "";
+        await sql`
+            INSERT INTO mcp_clients (client_id, client_name, redirect_uris, client_secret_hash, user_id, created_by, created_at)
+            VALUES (${clientId}, ${name}, ${redirects.join(" ")}, ${clientSecret ? sha256(clientSecret) : null},
+                ${userId}, 'settings', ${nowIso()})`;
+        await logActivity(userId, "mcp", `Created the OAuth client “${name}”.`);
+        res.status(201).json({
+            client: { client_id: clientId, client_name: name, redirect_uris: redirects },
+            client_secret: clientSecret || null,
+        });
+    }),
+);
+
+api.delete(
+    "/settings/mcp/oauth-clients/:clientId",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const rows = await sql`SELECT * FROM mcp_clients WHERE client_id = ${req.params.clientId} AND user_id = ${userId} LIMIT 1`;
+        if (!rows.length) throw httpError(404, "That OAuth client is not on this workspace.");
+        await sql`DELETE FROM mcp_tokens WHERE client_id = ${rows[0].client_id}`;
+        await sql`DELETE FROM mcp_clients WHERE client_id = ${rows[0].client_id}`;
+        await logActivity(userId, "mcp", `Removed the OAuth client “${rows[0].client_name}”.`);
+        res.json({ ok: true });
     }),
 );
 

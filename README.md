@@ -204,6 +204,7 @@ GET  /settings/endpoint                                            (hosting + MC
 GET/POST /settings/api-keys · POST /settings/api-keys/:id/rotate · DELETE /settings/api-keys/:id
 PUT  /settings/api-keys/rotation                 (window for new keys: 1w · 1m · 3m · 6m · 1y · never)
 GET/POST /settings/mcp · PATCH/DELETE /settings/mcp/:id · POST /settings/mcp/:id/ping
+GET/POST /settings/mcp/oauth-clients · DELETE /settings/mcp/oauth-clients/:clientId   (hand-made OAuth clients)
 DELETE /settings/mcp/clients/:id                                 (disconnect an OAuth-connected app)
 GET  /activity
 ```
@@ -240,14 +241,24 @@ The same panel is in **Settings → MCP servers**, including a **Disconnect** bu
 app you have authorised.
 
 That flow exists because ChatGPT's connector form has no field for a static API key or a
-custom header, so OAuth is the only way for it to hold a credential. The endpoint implements
-just enough of an OAuth 2.1 authorization server to satisfy it:
+custom header, so OAuth is the only way for it to hold a credential.
+
+**If ChatGPT shows "Dynamic Client Registration (DCR) — Unavailable"** and offers only
+*User-Defined OAuth Client*, create the client here instead: **Settings → MCP servers →
+Use your own OAuth client → Create client**, copy the **Client ID** into ChatGPT's form,
+leave the secret empty, choose Token endpoint auth method **none**, and keep the discovered
+Auth/Token URLs. A hand-made client accepts any `https://chatgpt.com/aip/…` or
+`https://chatgpt.com/connector/…` callback (ChatGPT adds a per-connector id) and refuses
+every other address. Creating one *with* a secret switches the client to
+`client_secret_basic` / `client_secret_post`.
+
+The endpoint implements just enough of an OAuth 2.1 authorization server to satisfy it:
 
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /.well-known/oauth-protected-resource` | RFC 9728 metadata naming the resource (also returned in `WWW-Authenticate` on a 401) |
 | `GET /.well-known/oauth-authorization-server` | issuer, `/authorize`, `/token`, DCR, and **S256** PKCE |
-| `POST /api/oauth/register` | dynamic client registration (public clients, no secret, https redirects only) |
+| `POST /api/oauth/register` | dynamic client registration (public unless `token_endpoint_auth_method` asks for a secret) |
 | `GET/POST /api/oauth/authorize` | consent page (sends you to `/login?next=…` if signed out) |
 | `POST /api/oauth/token` | authorization code + PKCE, and refresh-token rotation |
 | `POST /api/oauth/revoke` | revoke an access or refresh token |
