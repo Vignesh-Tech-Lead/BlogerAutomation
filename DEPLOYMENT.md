@@ -157,6 +157,17 @@ curl -s https://blogflow-automation.vercel.app/api/health
 ```
 
 `/api/health` proves the whole chain (Vercel function → Supabase pooler →
-schema) and reports how many accounts exist. While the database settings are
-missing or wrong it answers `503` with a hint instead of a stack trace, and the
-login page shows that hint verbatim.
+schema) and reports how many accounts exist.
+
+### When `/api/health` is not `ok`
+
+| Response | Meaning | Fix |
+| --- | --- | --- |
+| `503` · `"Database is not configured."` · `missing: "SUPABASE_DB_PASSWORD"` | A setting is absent; the API never tried to connect. The `missing` field names it. | Add that variable in Vercel → Settings → Environment Variables, then **redeploy** (env changes need a new deployment). |
+| `503` · `"Database unavailable."` · `detail: "28P01"` | Postgres rejected the credentials. | Re-copy the password from Supabase → Database → Connection string, or reset the role password and update the variable. |
+| `503` · `detail: "ENOTFOUND"` / `"ETIMEDOUT"` | The pooler host is wrong or the project is paused. | Check `SUPABASE_DB_HOST` and the project's status. |
+| `503` · `detail: "3D000"` | The database name does not exist. | Keep `SUPABASE_DB_NAME=postgres` (the default). |
+
+The API deliberately has **no localhost fallback on Vercel**: a missing password
+is reported as missing rather than silently dialling `127.0.0.1`. Locally the
+loopback default still applies, so `npm run dev` works without env vars.
