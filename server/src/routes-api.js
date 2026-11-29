@@ -1,11 +1,14 @@
 import express from "express";
 import { sql, nowIso } from "./db.js";
-import { addDays, createApiSecret, newId } from "./security.js";
+import { addDays, createApiSecret, hashPassword, newId } from "./security.js";
 import {
     annotateKey,
+    backfillRecycleDates,
     computeUnpublishAt,
+    daysLeftUntil,
     getApiSettings,
     getPasswordPolicy,
+    getRegistrationPolicy,
     httpError,
     logActivity,
     logSettingsAudit,
@@ -18,7 +21,8 @@ import {
     validatePassword,
 } from "./policy.js";
 import { asyncRoute, requireAuth, publicUser } from "./routes-auth.js";
-import { slugify } from "./seed.js";
+import { createUser, pickPolicy } from "./provision.js";
+import { slugify } from "./slug.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -36,7 +40,7 @@ const serializePost = (post) => ({
     ...post,
     tags: parseTags(post.tags),
     sync_platforms: parseTags(post.sync_platforms),
-    days_left: post.unpublish_at ? Math.max(0, Math.ceil((toMillis(post.unpublish_at) - Date.now()) / DAY)) : null,
+    days_left: daysLeftUntil(post.unpublish_at),
 });
 
 async function getPostOrThrow(userId, id) {
@@ -56,6 +60,7 @@ api.get(
     "/overview",
     asyncRoute(async (req, res) => {
         const userId = req.user.id;
+        await backfillRecycleDates(userId);
         const sweep = await runRecycleSweep(userId);
         const settings = await getApiSettings(userId);
         const policy = await getPasswordPolicy(userId);
@@ -457,7 +462,7 @@ api.get(
                     title: post.title,
                     published_at: post.published_at,
                     unpublish_at: unpublishAt,
-                    days_left: Math.max(0, Math.ceil((toMillis(unpublishAt) - Date.now()) / DAY)),
+                    days_left: daysLeftUntil(unpublishAt),
                     overdue: toMillis(unpublishAt) <= Date.now(),
                 };
             })
@@ -612,5 +617,129 @@ api.get(
         const activity = await sql`SELECT * FROM activity WHERE user_id = ${req.user.id} ORDER BY created_at DESC LIMIT 60`;
         const audit = await sql`SELECT * FROM settings_audit WHERE user_id = ${req.user.id} ORDER BY created_at DESC LIMIT 20`;
         res.json({ activity, audit });
+    }),
+);
+
+/* ------------------------------------------------------------------ *
+ *  Administration (admin role only)
+ * ------------------------------------------------------------------ */
+
+const requireAdmin = (req, res, next) => {
+    if (req.user?.role !== "admin") return res.status(403).json({ error: "Only a workspace admin can do that." });
+    next();
+};
+
+/** Workspace-wide policy applied to every new signup. */
+api.get(
+    "/admin/policy",
+    requireAdmin,
+    asyncRoute(async (_req, res) => {
+        const policy = await getRegistrationPolicy();
+        const [{ total }] = await sql`SELECT COUNT(*)::int AS total FROM users`;
+        res.json({ policy: { ...policy, summary: policySummary(policy) }, members: total });
+    }),
+);
+
+api.put(
+    "/admin/policy",
+    requireAdmin,
+    asyncRoute(async (req, res) => {
+        const policy = normalizePolicyInput(req.body || {});
+        await sql`
+            UPDATE registration_policy SET
+                min_length = ${policy.min_length}, require_upper = ${policy.require_upper},
+                require_lower = ${policy.require_lower}, require_number = ${policy.require_number},
+                require_symbol = ${policy.require_symbol}, expiry_days = ${policy.expiry_days},
+                updated_at = ${nowIso()}, updated_by = ${req.user.id}
+            WHERE id = 1`;
+        const summary = `Workspace password policy → ${policySummary(policy)} · expiry ${policy.expiry_days || "never"} days`;
+        await logSettingsAudit(req.user.id, "registration_policy", summary);
+        await logActivity(req.user.id, "security", summary);
+        res.json({ policy: { ...(await getRegistrationPolicy()), summary } });
+    }),
+);
+
+/** Create an account on behalf of someone (they must change the password later). */
+api.post(
+    "/admin/users",
+    requireAdmin,
+    asyncRoute(async (req, res) => {
+        const name = String(req.body?.name || "").trim();
+        const email = String(req.body?.email || "").trim().toLowerCase();
+        const password = String(req.body?.password || "");
+        const role = req.body?.role === "admin" ? "admin" : "user";
+
+        if (password.length < 8) throw httpError(400, "Set a starting password of at least 8 characters.");
+        const policy = pickPolicy(await getRegistrationPolicy());
+        const user = await createUser({ name, email, password, role, policy });
+        await logActivity(req.user.id, "account", `${req.user.name} created the ${role} account ${email}.`);
+        res.status(201).json({ user: await publicUser(user) });
+    }),
+);
+
+api.get(
+    "/admin/users",
+    requireAdmin,
+    asyncRoute(async (_req, res) => {
+        const rows = await sql`
+            SELECT id, name, email, role, created_at, last_login_at, disabled_at FROM users ORDER BY created_at ASC`;
+        const [{ total }] = await sql`SELECT COUNT(*)::int AS total FROM users`;
+        res.json({ users: rows, total });
+    }),
+);
+
+api.patch(
+    "/admin/users/:id",
+    requireAdmin,
+    asyncRoute(async (req, res) => {
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id)) throw httpError(400, "Unknown account.");
+
+        const rows = await sql`SELECT * FROM users WHERE id = ${id} LIMIT 1`;
+        const target = rows[0];
+        if (!target) throw httpError(404, "That account does not exist.");
+
+        const nextRole = req.body?.role === undefined ? target.role : req.body.role === "admin" ? "admin" : "user";
+        const disable = req.body?.disabled === undefined ? Boolean(target.disabled_at) : Boolean(req.body.disabled);
+
+        // A workspace must never lose its last admin or let an admin lock itself out.
+        if (target.role === "admin" && (nextRole !== "admin" || disable)) {
+            const [{ admins }] = await sql`SELECT COUNT(*)::int AS admins FROM users WHERE role = 'admin' AND disabled_at IS NULL`;
+            if (admins <= 1) throw httpError(400, "At least one admin account must stay active.");
+            if (target.id === req.user.id) throw httpError(400, "You cannot demote or disable your own admin account.");
+        }
+        if (target.id === req.user.id && disable) throw httpError(400, "You cannot disable your own account.");
+
+        await sql`
+            UPDATE users SET role = ${nextRole}, disabled_at = ${disable ? nowIso() : null} WHERE id = ${id}`;
+        if (disable) await sql`DELETE FROM sessions WHERE user_id = ${id}`;
+        await logActivity(req.user.id, "account", `Updated account ${target.email} (role ${nextRole}${disable ? ", disabled" : ""}).`);
+
+        const [fresh] = await sql`
+            SELECT id, name, email, role, created_at, last_login_at, disabled_at FROM users WHERE id = ${id}`;
+        res.json({ user: fresh });
+    }),
+);
+
+/** Reset someone's password (admin). All their sessions are revoked. */
+api.post(
+    "/admin/users/:id/password",
+    requireAdmin,
+    asyncRoute(async (req, res) => {
+        const id = Number(req.params.id);
+        const password = String(req.body?.password || "");
+        const rows = await sql`SELECT * FROM users WHERE id = ${id} LIMIT 1`;
+        if (!rows.length) throw httpError(404, "That account does not exist.");
+
+        const policy = await getPasswordPolicy(id);
+        const { valid, failures } = validatePassword(password, policy);
+        if (!valid) throw httpError(400, `Password does not meet the policy: ${failures.join(", ")}.`);
+
+        await sql`
+            UPDATE users SET password_hash = ${hashPassword(password)}, password_changed_at = ${nowIso()} WHERE id = ${id}`;
+        await sql`UPDATE password_policy SET password_changed_at = ${nowIso()} WHERE user_id = ${id}`;
+        await sql`DELETE FROM sessions WHERE user_id = ${id}`;
+        await logActivity(req.user.id, "security", `Reset the password for ${rows[0].email}.`);
+        res.json({ ok: true });
     }),
 );

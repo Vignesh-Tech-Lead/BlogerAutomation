@@ -2,9 +2,21 @@ export type User = {
     id: number;
     name: string;
     email: string;
+    role: "admin" | "user";
+    isAdmin: boolean;
     createdAt: string;
     lastLoginAt: string | null;
     passwordExpiresInDays: number | null;
+};
+
+export type Member = {
+    id: number;
+    name: string;
+    email: string;
+    role: "admin" | "user";
+    created_at: string;
+    last_login_at: string | null;
+    disabled_at: string | null;
 };
 
 export type Policy = {
@@ -192,13 +204,39 @@ export const api = {
         request<{ app: LinkedApp }>("/linked-apps", { method: "POST", body: JSON.stringify({ platform, account }) }),
     removeLinkedApp: (id: string) => request<{ ok: true }>(`/linked-apps/${id}`, { method: "DELETE" }),
 
-    policy: () => request<{ policy: Policy }>("/settings/password-policy"),
-    savePolicy: (body: Partial<Policy>) => request<{ policy: Policy }>("/settings/password-policy", { method: "PUT", body: JSON.stringify(body) }),
+    updateProfile: (name: string) => request<{ user: User }>("/auth/profile", { method: "PATCH", body: JSON.stringify({ name }) }),
+
+    policy: () => request<{ policy: Policy }>("/auth/password-policy"),
+    savePolicy: (body: Partial<Policy>) => request<{ policy: Policy }>("/auth/password-policy", { method: "PUT", body: JSON.stringify(body) }),
     previewPolicy: (password: string) =>
         request<{ valid: boolean; checks: { key: string; label: string; met: boolean; enabled: boolean }[]; failures: string[] }>(
-            "/settings/password-policy/preview",
+            "/auth/password-policy/preview",
             { method: "POST", body: JSON.stringify({ password }) },
         ),
+
+    // Public (unauthenticated) — the login page shows the real signup rules.
+    signupPolicy: () =>
+        request<{
+            policy: Policy;
+            checks: { key: string; label: string; met: boolean; enabled: boolean }[];
+            registration: { open: boolean; firstAccountIsAdmin: boolean };
+        }>("/auth/policy"),
+    previewSignup: (password: string) =>
+        request<{ valid: boolean; checks: { key: string; label: string; met: boolean; enabled: boolean }[]; failures: string[] }>(
+            "/auth/policy",
+            { method: "POST", body: JSON.stringify({ password }) },
+        ),
+
+    // Administration (admin role only)
+    adminPolicy: () => request<{ policy: Policy; members: number }>("/admin/policy"),
+    saveAdminPolicy: (body: Partial<Policy>) => request<{ policy: Policy }>("/admin/policy", { method: "PUT", body: JSON.stringify(body) }),
+    members: () => request<{ users: Member[]; total: number }>("/admin/users"),
+    addMember: (body: { name: string; email: string; password: string; role: string }) =>
+        request<{ user: Member }>("/admin/users", { method: "POST", body: JSON.stringify(body) }),
+    updateMember: (id: number, body: { role?: string; disabled?: boolean }) =>
+        request<{ user: Member }>(`/admin/users/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+    resetMemberPassword: (id: number, password: string) =>
+        request<{ ok: true }>(`/admin/users/${id}/password`, { method: "POST", body: JSON.stringify({ password }) }),
 
     apiSettings: () => request<{ settings: ApiSettings; keys: ApiKey[] }>("/settings/api"),
     saveApiSettings: (body: Partial<ApiSettings>) =>

@@ -1,12 +1,19 @@
 #!/usr/bin/env node
 /**
- * Drops and recreates the BlogFlow tables, then clears the demo user so the
- * next `db:seed` (or first API request) rebuilds the demo workspace.
+ * DESTRUCTIVE. Drops every BlogFlow table and recreates the empty schema.
+ * Accounts, posts, keys and settings are all deleted; nothing is re-seeded.
  *
  *   DATABASE_URL="postgres://..." npm run db:reset
+ *
+ * Requires CONFIRM_RESET=yes so it cannot run by accident in production.
  */
 import { sql } from "../server/src/db.js";
 import { ensureSchema } from "../server/src/schema.js";
+
+if (process.env.CONFIRM_RESET !== "yes") {
+    console.error("✗ refusing to drop data. Re-run with CONFIRM_RESET=yes npm run db:reset");
+    process.exit(1);
+}
 
 const TABLES = [
     "settings_audit",
@@ -17,6 +24,7 @@ const TABLES = [
     "api_keys",
     "api_settings",
     "password_policy",
+    "registration_policy",
     "sessions",
     "users",
 ];
@@ -26,7 +34,7 @@ try {
         await sql.unsafe(`DROP TABLE IF EXISTS ${table} CASCADE`);
     }
     await ensureSchema();
-    console.log("✓ database reset — demo workspace will be re-seeded on next start");
+    console.log("✓ database reset — schema recreated with zero rows");
 } catch (error) {
     console.error("✗ reset failed:", error.message);
     process.exitCode = 1;

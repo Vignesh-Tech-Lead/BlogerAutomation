@@ -1,7 +1,15 @@
 import express from "express";
 import { sql, nowIso } from "./db.js";
-import { hashPassword, randomToken, sha256, verifyPassword } from "./security.js";
-import { getPasswordPolicy, logActivity, validatePassword } from "./policy.js";
+import { randomToken, sha256, verifyPassword, hashPassword } from "./security.js";
+import {
+    assertUserId,
+    getPasswordPolicy,
+    getRegistrationPolicy,
+    logActivity,
+    normalizePolicyInput,
+    validatePassword,
+} from "./policy.js";
+import { claimFirstAdmin, createUser, pickPolicy, userCount } from "./provision.js";
 
 export const SESSION_COOKIE = "bf_session";
 const SESSION_DAYS = 7;
@@ -38,13 +46,15 @@ function recordFailure(key) {
 
 export async function publicUser(row) {
     const policy = await getPasswordPolicy(row.id);
-    const changed = new Date(policy.password_changed_at).getTime();
+    const changed = new Date(row.password_changed_at || policy.password_changed_at).getTime();
     const expiryDays = policy.expiry_days;
     const daysUntilExpiry = expiryDays > 0 ? Math.ceil((changed + expiryDays * 86400000 - Date.now()) / 86400000) : null;
     return {
         id: row.id,
         name: row.name,
         email: row.email,
+        role: row.role || "user",
+        isAdmin: (row.role || "user") === "admin",
         createdAt: row.created_at,
         lastLoginAt: row.last_login_at,
         passwordExpiresInDays: daysUntilExpiry,
@@ -60,6 +70,15 @@ export async function createSession(userId, days = SESSION_DAYS) {
     return { token, expires };
 }
 
+const sessionCookie = (res, token, { remember = true, expires } = {}) =>
+    res.cookie(SESSION_COOKIE, token, {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        secure: process.env.NODE_ENV === "production" || process.env.VERCEL === "1",
+        ...(remember && expires ? { expires } : {}),
+    });
+
 export async function attachUser(req, _res, next) {
     try {
         req.user = null;
@@ -69,7 +88,7 @@ export async function attachUser(req, _res, next) {
             const rows = await sql`
                 SELECT u.* FROM sessions s
                 JOIN users u ON u.id = s.user_id
-                WHERE s.token_hash = ${sha256(token)} AND s.expires_at > ${nowIso()}
+                WHERE s.token_hash = ${sha256(token)} AND s.expires_at > ${nowIso()} AND u.disabled_at IS NULL
                 LIMIT 1`;
             if (rows.length) req.user = rows[0];
         }
@@ -80,7 +99,7 @@ export async function attachUser(req, _res, next) {
             const keys = await sql`SELECT * FROM api_keys WHERE secret_hash = ${sha256(apiKey)} LIMIT 1`;
             const key = keys[0];
             if (key && !key.revoked_at && new Date(key.expires_at).getTime() > Date.now()) {
-                const users = await sql`SELECT * FROM users WHERE id = ${key.user_id} LIMIT 1`;
+                const users = await sql`SELECT * FROM users WHERE id = ${key.user_id} AND disabled_at IS NULL LIMIT 1`;
                 req.user = users[0] ?? null;
                 req.apiKeyId = key.id;
             }
@@ -101,6 +120,41 @@ export const asyncRoute = (handler) => (req, res, next) => Promise.resolve(handl
 
 export const authRouter = express.Router();
 
+const policyPayload = (policy) => ({
+    ...policy,
+    summary: `${policy.min_length} characters`,
+});
+
+/**
+ * The workspace password policy, readable without signing in. The login page
+ * asks for it so a new account sees the exact rules the server will enforce.
+ */
+authRouter.get(
+    "/policy",
+    asyncRoute(async (_req, res) => {
+        const policy = await getRegistrationPolicy();
+        const [{ total }] = await sql`SELECT COUNT(*)::int AS total FROM users`;
+        res.json({
+            policy,
+            checks: validatePassword("", policy).checks.filter((check) => check.enabled),
+            registration: {
+                // Signup is always available, but the very first account owns the workspace.
+                open: true,
+                firstAccountIsAdmin: total === 0,
+            },
+        });
+    }),
+);
+
+/** Live rule check for the signup form — the browser never decides on its own. */
+authRouter.post(
+    "/policy",
+    asyncRoute(async (req, res) => {
+        const policy = await getRegistrationPolicy();
+        res.json(validatePassword(String(req.body?.password || ""), policy));
+    }),
+);
+
 authRouter.post(
     "/register",
     asyncRoute(async (req, res) => {
@@ -108,38 +162,21 @@ authRouter.post(
         const email = String(req.body?.email || "").trim().toLowerCase();
         const password = String(req.body?.password || "");
 
-        if (name.length < 2) return res.status(400).json({ error: "Please enter your full name." });
         if (!emailRe.test(email)) return res.status(400).json({ error: "Please enter a valid email address." });
-
-        const policy = await getPasswordPolicy(0);
-        const { valid, failures } = validatePassword(password, policy);
-        if (!valid) {
-            return res.status(400).json({ error: `Password does not meet the policy: ${failures.join(", ")}.`, failures });
+        if (password.length < 8) {
+            return res.status(400).json({ error: "Password does not meet the policy.", failures: ["At least 8 characters"] });
         }
 
-        const existing = await sql`SELECT id FROM users WHERE email = ${email} LIMIT 1`;
-        if (existing.length) {
-            return res.status(409).json({ error: "An account with this email already exists." });
-        }
+        const policy = pickPolicy(await getRegistrationPolicy());
+        const user = await createUser({ name, email, password, role: "user", policy });
+        await claimFirstAdmin(user.id);
 
-        const now = nowIso();
-        const [user] = await sql`
-            INSERT INTO users (name, email, password_hash, created_at)
-            VALUES (${name}, ${email}, ${hashPassword(password)}, ${now})
-            RETURNING *`;
-        const userId = user.id;
+        const [fresh] = await sql`SELECT * FROM users WHERE id = ${user.id}`;
+        await sql`UPDATE users SET last_login_at = ${nowIso()} WHERE id = ${user.id}`;
 
-        await sql`
-            INSERT INTO password_policy (user_id, min_length, require_upper, require_lower, require_number, require_symbol, expiry_days, password_changed_at)
-            VALUES (${userId}, ${policy.min_length}, ${policy.require_upper}, ${policy.require_lower}, ${policy.require_number}, ${policy.require_symbol}, ${policy.expiry_days ?? 90}, ${now})`;
-        await sql`
-            INSERT INTO api_settings (user_id, recycle_period_days, auto_recycle_enabled, grace_period_days, updated_at)
-            VALUES (${userId}, 30, 1, 3, ${now})`;
-        await logActivity(userId, "account", "Workspace created. Default 30-day recycle period applied.");
-
-        const { token, expires } = await createSession(userId);
-        res.cookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: "lax", expires, path: "/", secure: process.env.NODE_ENV === "production" });
-        res.status(201).json({ user: await publicUser(user), token });
+        const { token, expires } = await createSession(user.id);
+        sessionCookie(res, token, { expires });
+        res.status(201).json({ user: await publicUser({ ...fresh, last_login_at: nowIso() }), token });
     }),
 );
 
@@ -161,6 +198,9 @@ authRouter.post(
             recordFailure(key);
             return res.status(401).json({ error: "That email and password combination does not match our records." });
         }
+        if (row.disabled_at) {
+            return res.status(403).json({ error: "This account has been disabled. Contact your workspace admin." });
+        }
 
         attempts.delete(key);
         const now = nowIso();
@@ -168,13 +208,7 @@ authRouter.post(
 
         const remember = req.body?.remember !== false;
         const { token, expires } = await createSession(row.id, remember ? SESSION_DAYS : 1);
-        res.cookie(SESSION_COOKIE, token, {
-            httpOnly: true,
-            sameSite: "lax",
-            path: "/",
-            secure: process.env.NODE_ENV === "production",
-            ...(remember ? { expires } : {}),
-        });
+        sessionCookie(res, token, { remember, expires });
         await logActivity(row.id, "login", "Signed in to the workspace.");
         const [fresh] = await sql`SELECT * FROM users WHERE id = ${row.id}`;
         res.json({ user: await publicUser(fresh), token });
@@ -199,6 +233,60 @@ authRouter.get(
     }),
 );
 
+/** Profile: display name. */
+authRouter.patch(
+    "/profile",
+    requireAuth,
+    asyncRoute(async (req, res) => {
+        const name = String(req.body?.name || "").trim();
+        if (name.length < 2) return res.status(400).json({ error: "Please enter your full name." });
+        await sql`UPDATE users SET name = ${name} WHERE id = ${req.user.id}`;
+        const [fresh] = await sql`SELECT * FROM users WHERE id = ${req.user.id}`;
+        res.json({ user: await publicUser(fresh) });
+    }),
+);
+
+/** The signed-in user's own password policy (editable from Settings). */
+authRouter.get(
+    "/password-policy",
+    requireAuth,
+    asyncRoute(async (req, res) => {
+        const policy = await getPasswordPolicy(req.user.id);
+        res.json({ policy: { ...policy, ...policyPayload(policy) } });
+    }),
+);
+
+authRouter.put(
+    "/password-policy",
+    requireAuth,
+    asyncRoute(async (req, res) => {
+        const policy = normalizePolicyInput(req.body || {});
+        await sql`
+            INSERT INTO password_policy (user_id, min_length, require_upper, require_lower, require_number, require_symbol, expiry_days, password_changed_at)
+            VALUES (${req.user.id}, ${policy.min_length}, ${policy.require_upper}, ${policy.require_lower},
+                    ${policy.require_number}, ${policy.require_symbol}, ${policy.expiry_days}, ${nowIso()})
+            ON CONFLICT (user_id) DO UPDATE SET
+                min_length = EXCLUDED.min_length,
+                require_upper = EXCLUDED.require_upper,
+                require_lower = EXCLUDED.require_lower,
+                require_number = EXCLUDED.require_number,
+                require_symbol = EXCLUDED.require_symbol,
+                expiry_days = EXCLUDED.expiry_days`;
+        const updated = await getPasswordPolicy(req.user.id);
+        await logActivity(req.user.id, "security", `Password policy updated → ${policyPayload(updated).summary}.`);
+        res.json({ policy: { ...updated, ...policyPayload(updated) } });
+    }),
+);
+
+authRouter.post(
+    "/password-policy/preview",
+    requireAuth,
+    asyncRoute(async (req, res) => {
+        const policy = await getPasswordPolicy(assertUserId(req.user.id));
+        res.json(validatePassword(String(req.body?.password || ""), policy));
+    }),
+);
+
 authRouter.post(
     "/change-password",
     requireAuth,
@@ -214,7 +302,7 @@ authRouter.post(
         if (verifyPassword(next, req.user.password_hash)) {
             return res.status(400).json({ error: "Choose a password you have not used before." });
         }
-        await sql`UPDATE users SET password_hash = ${hashPassword(next)} WHERE id = ${req.user.id}`;
+        await sql`UPDATE users SET password_hash = ${hashPassword(next)}, password_changed_at = ${nowIso()} WHERE id = ${req.user.id}`;
         await sql`UPDATE password_policy SET password_changed_at = ${nowIso()} WHERE user_id = ${req.user.id}`;
         await logActivity(req.user.id, "security", "Password updated.");
         res.json({ ok: true });

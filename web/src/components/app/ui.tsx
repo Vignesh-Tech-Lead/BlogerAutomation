@@ -95,6 +95,9 @@ export const StatusPill = ({ status, className }: { status: string; className?: 
         rotating: "bg-warning-50 text-warning-700 ring-warning-200",
         expired: "bg-error-50 text-error-700 ring-error-200",
         revoked: "bg-gray-100 text-gray-600 ring-gray-200",
+        admin: "bg-brand-50 text-brand-700 ring-brand-200",
+        user: "bg-gray-100 text-gray-700 ring-gray-200",
+        disabled: "bg-error-50 text-error-700 ring-error-200",
     };
     const dots: Record<string, string> = {
         published: "bg-success-500",
@@ -108,6 +111,9 @@ export const StatusPill = ({ status, className }: { status: string; className?: 
         rotating: "bg-warning-500",
         expired: "bg-error-500",
         revoked: "bg-gray-400",
+        admin: "bg-brand-500",
+        user: "bg-gray-400",
+        disabled: "bg-error-500",
     };
     return (
         <span

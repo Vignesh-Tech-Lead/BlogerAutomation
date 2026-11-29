@@ -7,8 +7,13 @@ const DAY = 24 * 60 * 60 * 1000;
  *  Password policy
  * ------------------------------------------------------------------ */
 
+/**
+ * Applied to a brand new account. Production default: 12 characters with every
+ * character class, rotating every 90 days. Admins can strengthen this from
+ * Settings → Administration, and each user can tune their own row.
+ */
 export const DEFAULT_POLICY = {
-    min_length: 10,
+    min_length: 12,
     require_upper: 1,
     require_lower: 1,
     require_number: 1,
@@ -16,11 +21,29 @@ export const DEFAULT_POLICY = {
     expiry_days: 90,
 };
 
+const POLICY_COLUMNS =
+    "min_length, require_upper, require_lower, require_number, require_symbol, expiry_days";
+
+/** Policy for one signed-in user. */
 export async function getPasswordPolicy(userId) {
     const rows = await sql`SELECT * FROM password_policy WHERE user_id = ${userId} LIMIT 1`;
     if (!rows.length) return { ...DEFAULT_POLICY, password_changed_at: nowIso() };
     return rows[0];
 }
+
+/**
+ * Workspace-wide policy applied to every new signup, including the anonymous
+ * "does this password pass?" preview on the login page.
+ */
+export async function getRegistrationPolicy() {
+    const rows = await sql`SELECT * FROM registration_policy WHERE id = 1 LIMIT 1`;
+    return rows.length ? rows[0] : { ...DEFAULT_POLICY, updated_at: nowIso() };
+}
+
+const POLICY_COLUMN_LIST = ["min_length", "require_upper", "require_lower", "require_number", "require_symbol", "expiry_days"];
+
+const pickPolicy = (row) =>
+    POLICY_COLUMN_LIST.reduce((acc, key) => ({ ...acc, [key]: row[key] }), {});
 
 /** Server-side fail-fast for user input outside the allowed ranges. */
 export function assertUserId(userId) {
@@ -32,7 +55,8 @@ const SYMBOL_RE = /[^A-Za-z0-9]/;
 
 /**
  * Single source of truth for password validation. Used on account creation,
- * password change and whenever the policy editor previews a rule.
+ * password change, the policy editor and the login page preview — the browser
+ * never decides whether a password is acceptable.
  */
 export function validatePassword(password, policy = DEFAULT_POLICY) {
     const rules = [
@@ -90,8 +114,8 @@ export function policySummary(policy) {
 
 export function normalizePolicyInput(input) {
     const minLength = Number(input.min_length);
-    if (!Number.isInteger(minLength) || minLength < 6 || minLength > 64) {
-        throw httpError(400, "Minimum length must be a whole number between 6 and 64.");
+    if (!Number.isInteger(minLength) || minLength < 8 || minLength > 64) {
+        throw httpError(400, "Minimum length must be a whole number between 8 and 64.");
     }
     const expiryDays = Number(input.expiry_days);
     if (!Number.isInteger(expiryDays) || expiryDays < 0 || expiryDays > 730) {
@@ -106,8 +130,8 @@ export function normalizePolicyInput(input) {
         expiry_days: expiryDays,
     };
     const enabledCount = ["require_upper", "require_lower", "require_number", "require_symbol"].filter((key) => normalized[key]).length;
-    if (enabledCount === 0 && minLength < 12) {
-        throw httpError(400, "Without character rules the minimum length must be at least 12 characters.");
+    if (enabledCount === 0 && minLength < 14) {
+        throw httpError(400, "Without character rules the minimum length must be at least 14 characters.");
     }
     return normalized;
 }
@@ -155,6 +179,17 @@ export function computeUnpublishAt(publishedAt, recyclePeriodDays) {
 }
 
 /**
+ * Whole days remaining before a post leaves the platform: 30 today means it is
+ * removed in 30 days. Every endpoint and page uses this one calculation.
+ */
+export function daysLeftUntil(unpublishAt, now = Date.now()) {
+    if (!unpublishAt) return null;
+    const due = new Date(unpublishAt).getTime();
+    if (Number.isNaN(due)) return null;
+    return Math.max(0, Math.ceil((due - now) / DAY));
+}
+
+/**
  * Re-stamps every live post when the recycle period changes, so a new period
  * applies to content that is already published.
  */
@@ -169,8 +204,10 @@ export async function restampUnpublishDates(userId, recyclePeriodDays) {
 }
 
 /**
- * The scheduler. Runs on every dashboard/settings read plus on an interval.
- * Published posts whose recycle date has passed are moved to recycled.
+ * The scheduler. Runs on every dashboard read plus from the cron endpoint.
+ * Published posts whose recycle date has passed are removed from the platform
+ * (status = recycled). A workspace with auto-recycle switched off keeps them,
+ * but the sweep still reports what is overdue.
  */
 export async function runRecycleSweep(userId) {
     const settings = await getApiSettings(userId);
@@ -187,7 +224,7 @@ export async function runRecycleSweep(userId) {
         if (settings.auto_recycle_enabled && now >= due) {
             await sql`
                 UPDATE posts
-                SET status = 'recycled', recycled_at = ${nowIsoValue}, unpublish_at = ${post.unpublish_at}, sync_platforms = ''
+                SET status = 'recycled', recycled_at = ${nowIsoValue}, sync_platforms = ''
                 WHERE id = ${post.id}`;
             await logActivity(
                 userId,
@@ -200,19 +237,27 @@ export async function runRecycleSweep(userId) {
         }
     }
 
-    const upcoming = (
-        await sql`
-            SELECT * FROM posts
-            WHERE user_id = ${userId} AND status = 'published' AND unpublish_at IS NOT NULL`
-    )
-        .map((post) => ({
-            ...post,
-            days_left: Math.max(0, Math.ceil((new Date(post.unpublish_at).getTime() - now) / DAY)),
-        }))
-        .filter((post) => post.days_left <= 7)
+    const upcoming = (await sql`
+        SELECT * FROM posts
+        WHERE user_id = ${userId} AND status = 'published' AND unpublish_at IS NOT NULL`)
+        .map((post) => ({ ...post, days_left: daysLeftUntil(post.unpublish_at, now) }))
+        .filter((post) => post.days_left !== null && post.days_left <= 7)
         .sort((a, b) => a.days_left - b.days_left);
 
     return { recycled, upcoming };
+}
+
+/** Re-adds any published post whose recycle date was never stamped. */
+export async function backfillRecycleDates(userId) {
+    const settings = await getApiSettings(userId);
+    const rows = await sql`
+        SELECT id, published_at FROM posts
+        WHERE user_id = ${userId} AND status = 'published'
+          AND published_at IS NOT NULL AND unpublish_at IS NULL`;
+    for (const row of rows) {
+        await sql`UPDATE posts SET unpublish_at = ${computeUnpublishAt(row.published_at, settings.recycle_period_days)} WHERE id = ${row.id}`;
+    }
+    return rows.length;
 }
 
 /* ------------------------------------------------------------------ *
@@ -256,3 +301,5 @@ export async function logSettingsAudit(userId, section, summary) {
         INSERT INTO settings_audit (user_id, section, summary, created_at)
         VALUES (${userId}, ${section}, ${summary}, ${nowIso()})`;
 }
+
+export { POLICY_COLUMNS, DAY };

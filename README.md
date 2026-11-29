@@ -26,17 +26,18 @@ That is exactly how it works:
 
 | Area | Details |
 | --- | --- |
-| **Login** | Classic split-screen design: gradient brand panel with a live mini-chart on the left, form on the right. Sign in, create an account, show/hide password, remember me (7-day session vs 1-day), rate limiting (6 attempts / 10 min), demo credentials button. |
-| **Backend validation** | Passwords hashed with **scrypt + per-user salt**; the client renders the policy it gets from the server (`/api/settings/password-policy/preview`) instead of inventing its own rules. Weak passwords are rejected server-side on register *and* change-password. |
+| **Login** | Classic split-screen design: gradient brand panel with a live mini-chart on the left, form on the right. Sign in or create a real account, show/hide password, remember me (7-day session vs 1-day), rate limiting (6 attempts / 10 min). There is **no demo account** — the form fetches the live workspace policy and the server decides whether a password is acceptable. |
+| **Backend validation** | Passwords hashed with **scrypt + per-user salt**; the client renders the policy it gets from the server (`/api/auth/policy`) instead of inventing its own rules. Weak passwords are rejected server-side on register *and* change-password. |
 | **Dashboard** | Greeting hero with recycle-pipeline summary, four colourful KPI cards, publishing-vs-recycling area chart (Recharts), library-mix donut, recycle countdown list, automation activity feed, recent posts table, workspace configuration snapshot. |
 | **Blogs** | Card grid of every post (published / scheduled / draft / recycled), featured post, filter tabs, debounced search, cover gradients, recycle countdowns. |
 | **My Blogs** | Personal library with per-status counts, inline actions (publish, recycle now, restore, edit, details, delete), detail drawer with full metadata and an edit modal. |
 | **Linked Application** | Connected platforms (WordPress, Medium, Dev.to, LinkedIn, Ghost, Hashnode…), per-platform auto-publish toggle, reconnect/disable/disconnect, “send test post”, and an explainer of what happens on publish day vs recycle day. |
-| **Settings → Account** | Profile summary + change password with the live policy checklist. |
+| **Settings → Account** | Editable profile (name), role badge, member-since / last sign-in, and change password with the live policy checklist. |
 | **Settings → Password policy** | Minimum length slider, four character rules, expiry presets, strength meter, live password tester. Saved to the server and enforced on every password change. |
 | **Settings → API recycle period** | Day slider + presets + numeric input, auto-recycle switch, grace period, **live schedule preview table** (removal date + days left for each live post), and instant re-stamping of live posts on save. |
 | **Settings → MCP servers** | Register HTTP/SSE/stdio servers with tools, enable/disable, ping, remove, plus a copy-ready MCP client snippet. |
 | **Settings → API keys** | Create with scopes, one-time secret reveal, rotate, revoke; each key shows its rotation window and days left, driven by the recycle period. API keys authenticate real requests (`x-api-key`). |
+| **Settings → Administration** | *Admins only.* Workspace password policy applied to every new signup (with a live tester), create member accounts, change roles, disable access, reset passwords. Guards prevent losing the last active admin. |
 | **Extras** | Toasts (Sonner), skeleton loaders, empty states, responsive down to mobile, settings audit trail + activity log. |
 
 Untitled UI React components used (vendored into `web/src/components`, as the library is copy-and-paste): Button, Input, TextArea, Label, HintText, Checkbox, Toggle, Avatar, Badges, Dropdown, Select/ComboBox, Tooltip, ProgressBar, FeaturedIcon, plus the official Tailwind theme (`styles/theme.css`, `typography.css`).
@@ -61,10 +62,15 @@ The schema is created automatically on the first API request (idempotent
 `CREATE TABLE IF NOT EXISTS` bootstrap). You can also do it explicitly:
 
 ```bash
-npm run db:migrate   # create the 10 tables + enable RLS
-npm run db:seed      # seed the demo workspace
-npm run db:reset     # drop everything and re-create an empty schema
+npm run db:migrate    # create the 11 tables + enable RLS (inserts no data)
+npm run admin:create  # provision the first admin from ADMIN_EMAIL / ADMIN_PASSWORD
+npm run db:reset      # destructive: drop everything (needs CONFIRM_RESET=yes)
 ```
+
+The database starts **completely empty** — no demo workspace, no sample posts,
+no shared credentials. Either set `BOOTSTRAP_ADMIN_EMAIL` /
+`BOOTSTRAP_ADMIN_PASSWORD` before booting, run `npm run admin:create`, or simply
+sign up: the very first account is promoted to workspace admin.
 
 ### 2. App
 
@@ -75,12 +81,9 @@ npm run dev          # API on :4000 + Vite on :5173
 
 Open <http://localhost:5173>.
 
-**Demo account** (created by the seed)
-
-```
-email:    demo@blogflow.app
-password: BlogFlow@2026
-```
+Then create an account at `/login` → *Create an account* (12+ characters with
+upper, lower, number and symbol by default). The first account becomes the
+workspace admin and can add everyone else from **Settings → Administration**.
 
 ### Other scripts
 
@@ -88,13 +91,15 @@ password: BlogFlow@2026
 npm run dev:server   # API only (node --watch)
 npm run dev:web      # frontend only
 npm run build        # production build of the SPA
-npm run smoke        # 23-case API test suite (needs a running API)
+npm run smoke        # 31-check API suite (needs a running API; cleans up after itself)
 ```
 
 ### Deploy to Vercel
 
-See [DEPLOYMENT.md](./DEPLOYMENT.md). In short: import the repo, set
-`DATABASE_URL` (Supabase pooler URI) and optionally `CRON_SECRET`, and deploy.
+See [DEPLOYMENT.md](./DEPLOYMENT.md). In short: import the repo, set the
+Supabase database settings (`SUPABASE_DB_USER` / `SUPABASE_DB_PASSWORD` /
+`SUPABASE_DB_HOST`, or one `DATABASE_URL`), optionally `CRON_SECRET` and the
+bootstrap admin pair, and deploy.
 `vercel.json` routes `/api/(.*)` to the Express app in `api/index.js`, serves
 `web/dist`, and registers the hourly recycle cron.
 
@@ -102,7 +107,13 @@ See [DEPLOYMENT.md](./DEPLOYMENT.md). In short: import the repo, set
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `DATABASE_URL` | – | **Supabase/Postgres connection string** (required) |
+| `DATABASE_URL` | – | Full Supabase/Postgres connection string |
+| `SUPABASE_DB_USER` | – | Pooler user, e.g. `blogflow_app.<ref>` |
+| `SUPABASE_DB_PASSWORD` | – | Password for that role (sensitive) |
+| `SUPABASE_DB_HOST` | `aws-1-ap-south-1.pooler.supabase.com` | Pooler host |
+| `SUPABASE_DB_PORT` | `6543` | Transaction pooler port |
+| `BOOTSTRAP_ADMIN_EMAIL` | – | Optional: provision this admin on boot |
+| `BOOTSTRAP_ADMIN_PASSWORD` | – | Must satisfy the workspace policy |
 | `PORT` | `4000` | API port for local dev |
 | `CRON_SECRET` | – | Protects `/api/cron/recycle` |
 | `PG_POOL_MAX` | `4` | Pool size per serverless instance |
@@ -117,13 +128,14 @@ server/
   src/app.js           Express app: JSON, cookie auth, schema bootstrap, routes
   src/index.js         Local dev server + 60s in-process recycle scheduler
   src/db.js            Supabase Postgres pool (ISO timestamp parsing)
-  src/schema.js        Idempotent DDL for 10 tables + row level security
+  src/schema.js        Idempotent DDL for 11 tables + row level security
   src/security.js      scrypt hashing, session tokens, API key generation
   src/policy.js        password policy + recycle engine + API key lifecycle
-  src/routes-auth.js   register / login / logout / me / change-password
-  src/routes-api.js    posts, linked apps, settings (policy, recycle, MCP, keys)
-  src/seed.js          demo workspace
-scripts/               migrate / seed / reset / backdate / smoke-test
+  src/provision.js     account creation, first-admin claim, operator bootstrap
+  src/routes-auth.js   register / login / logout / me / profile / password policy
+  src/routes-api.js    posts, linked apps, settings, admin (members, policy)
+  src/slug.js          post slugs
+scripts/               migrate / create-admin / reset / backdate / smoke-test
 web/
   src/App.tsx          routes + guards
   src/lib/api.ts       typed API client

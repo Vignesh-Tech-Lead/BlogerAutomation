@@ -1,19 +1,53 @@
 import postgres from "postgres";
 
 /**
- * Supabase Postgres connection pool.
+ * Supabase Postgres connection.
  *
- * Uses the Supabase connection string (Project Settings → Database → Connection
- * string → "Transaction pooler" for serverless). Locally you can point
- * DATABASE_URL at any Postgres instance, including `docker run postgres`.
+ * You can supply a full connection string:
+ *   DATABASE_URL=postgresql://user:password@host:6543/postgres
+ *
+ * Or let the app compose one from parts (handy because Vercel cannot read a
+ * Supabase secret to build the string for you):
+ *   SUPABASE_DB_USER      e.g. blogflow_app.<project-ref>
+ *   SUPABASE_DB_PASSWORD  the role's password
+ *   SUPABASE_DB_HOST      e.g. aws-1-<region>.pooler.supabase.com
+ *   SUPABASE_DB_PORT      defaults to 6543 (transaction pooler)
+ *
+ * The composed URL is percent-encoded, so passwords containing / + = etc. work.
  */
-const connectionString =
-    process.env.DATABASE_URL ||
-    process.env.SUPABASE_DB_URL ||
-    "postgres://postgres:postgres@127.0.0.1:5432/postgres";
+export const SUPABASE_DEFAULTS = {
+    host: "aws-1-ap-south-1.pooler.supabase.com",
+    port: 6543,
+    database: "postgres",
+};
+
+export function resolveConnectionString(env = process.env) {
+    const explicit = env.DATABASE_URL || env.SUPABASE_DB_URL;
+    if (explicit) return explicit.trim();
+
+    const user = (env.SUPABASE_DB_USER || "").trim();
+    const password = env.SUPABASE_DB_PASSWORD ?? "";
+    if (user && password) {
+        const host = (env.SUPABASE_DB_HOST || SUPABASE_DEFAULTS.host).trim();
+        const port = String(env.SUPABASE_DB_PORT || SUPABASE_DEFAULTS.port);
+        const database = (env.SUPABASE_DB_NAME || SUPABASE_DEFAULTS.database).trim();
+        return `postgresql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${port}/${database}`;
+    }
+
+    return "postgres://postgres:postgres@127.0.0.1:5432/postgres";
+}
+
+/** True when the app has enough configuration to reach a real database. */
+export const isDatabaseConfigured = (env = process.env) =>
+    Boolean(env.DATABASE_URL || env.SUPABASE_DB_URL || (env.SUPABASE_DB_USER && env.SUPABASE_DB_PASSWORD));
+
+const connectionString = resolveConnectionString();
 
 // Local/dev Postgres (socket or loopback) does not use TLS; Supabase always does.
 const isLocal = /127\.0\.0\.1|localhost|host=\/|\/tmp\//.test(connectionString);
+
+// The transaction pooler (port 6543) cannot use prepared statements.
+const isPooler = /pooler\.supabase\.com/.test(connectionString) && /:6543(\/|$)/.test(connectionString);
 
 /**
  * Postgres hands back `Date` objects for timestamp columns. The API contract
@@ -39,8 +73,7 @@ const isoType = (oid) => ({
 });
 
 export const sql = postgres(connectionString, {
-    // Supabase's transaction pooler (port 6543) cannot use prepared statements.
-    prepare: isLocal,
+    prepare: isLocal && !isPooler,
     ssl: isLocal ? false : "require",
     max: Number(process.env.PG_POOL_MAX || 4),
     idle_timeout: 20,

@@ -2,7 +2,7 @@
   "name": "blogflow-automation",
   "version": "1.0.0",
   "private": true,
-  "description": "BlogFlow \u2014 blog post automation platform with dashboard, recycle policy, MCP & API key management",
+  "description": "BlogFlow — blog post automation platform with dashboard, recycle policy, MCP & API key management",
   "workspaces": [
     "server",
     "web"
@@ -16,9 +16,10 @@
     "smoke": "bash scripts/smoke-test.sh",
     "dev:api": "npm --workspace server run dev",
     "db:migrate": "node scripts/migrate.mjs",
-    "db:seed": "node scripts/seed.mjs",
     "vercel:build": "npm --workspace web run build",
-    "db:reset": "node scripts/reset-db.mjs"
+    "db:reset": "node scripts/reset-db.mjs",
+    "admin:create": "node scripts/create-admin.mjs",
+    "check": "node --check server/src/app.js && node --check server/src/routes-api.js && node --check server/src/routes-auth.js"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

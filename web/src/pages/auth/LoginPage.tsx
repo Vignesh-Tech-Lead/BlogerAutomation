@@ -26,8 +26,11 @@ import { useAuth } from "@/lib/auth";
 import { ApiError, api } from "@/lib/api";
 import { cx } from "@/utils/cx";
 
-const DEMO = { email: "demo@blogflow.app", password: "BlogFlow@2026" };
-
+/**
+ * Fallback rules shown before the server answers. The server is the single
+ * source of truth: `api.signupPolicy()` replaces these on mount and every check
+ * is re-evaluated by POST /api/auth/policy as the person types.
+ */
 const highlights = [
     {
         icon: Send01,
@@ -47,7 +50,7 @@ const highlights = [
 ];
 
 const initialChecks = [
-    { key: "length", label: "At least 10 characters", met: false },
+    { key: "length", label: "At least 12 characters", met: false },
     { key: "upper", label: "One uppercase letter", met: false },
     { key: "lower", label: "One lowercase letter", met: false },
     { key: "number", label: "One number", met: false },
@@ -69,16 +72,35 @@ export const LoginPage = () => {
     const [error, setError] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
     const [checks, setChecks] = useState(initialChecks);
+    const [minLength, setMinLength] = useState(12);
+    const [firstAccount, setFirstAccount] = useState(false);
 
-    // Live password rules come from the server so the client never invents a policy.
+    // The workspace policy is public: fetch it so the form shows the real rules.
     useEffect(() => {
-        if (mode !== "register" || !password) {
-            setChecks(initialChecks);
+        let active = true;
+        api.signupPolicy()
+            .then((result) => {
+                if (!active) return;
+                setMinLength(result.policy.min_length);
+                setChecks(result.checks.map((check) => ({ ...check, met: false })));
+                setFirstAccount(result.registration.firstAccountIsAdmin);
+            })
+            .catch(() => undefined);
+        return () => {
+            active = false;
+        };
+    }, []);
+
+    // Live rule evaluation happens on the server so the client never decides.
+    useEffect(() => {
+        if (mode !== "register") return;
+        if (!password) {
+            setChecks((current) => current.map((check) => ({ ...check, met: false })));
             return;
         }
         let active = true;
         const timer = setTimeout(() => {
-            api.previewPolicy(password)
+            api.previewSignup(password)
                 .then((result) => {
                     if (active) setChecks(result.checks.filter((check) => check.enabled));
                 })
@@ -124,11 +146,11 @@ export const LoginPage = () => {
         }
     };
 
-    const fillDemo = () => {
-        setMode("login");
-        setEmail(DEMO.email);
-        setPassword(DEMO.password);
+    const switchMode = (next: "login" | "register") => {
+        setMode(next);
         setError(null);
+        setPassword("");
+        setConfirm("");
     };
 
     return (
@@ -220,24 +242,6 @@ export const LoginPage = () => {
                 <div className="mx-auto w-full max-w-[420px]">
                     <div className="mb-8 flex items-center justify-between lg:hidden">
                         <BrandLockup subtitle="Blog automation platform" />
-                        <button
-                            type="button"
-                            onClick={fillDemo}
-                            className="rounded-lg border border-secondary px-2.5 py-1.5 text-xs font-medium text-secondary hover:bg-primary_hover"
-                        >
-                            Use demo
-                        </button>
-                    </div>
-
-                    <div className="hidden justify-end lg:flex">
-                        <button
-                            type="button"
-                            onClick={fillDemo}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-secondary bg-primary px-3 py-1.5 text-xs font-medium text-secondary shadow-xs transition hover:bg-primary_hover"
-                        >
-                            <Zap className="size-3.5 text-brand-secondary" />
-                            Fill demo credentials
-                        </button>
                     </div>
 
                     <div className="mt-2 lg:mt-10">
@@ -247,7 +251,9 @@ export const LoginPage = () => {
                         <p className="mt-1.5 text-md text-tertiary">
                             {mode === "login"
                                 ? "Sign in to manage your blog automation workspace."
-                                : "Set up your account in under a minute. No card required."}
+                                : firstAccount
+                                  ? "No accounts exist yet. The first account you create owns this workspace as its admin."
+                                  : "Create your account. Your workspace starts completely empty."}
                         </p>
                     </div>
 
@@ -294,7 +300,7 @@ export const LoginPage = () => {
                                         type="button"
                                         onClick={() =>
                                             setError(
-                                                "Password resets are handled by your workspace admin. In this demo, use the demo credentials button.",
+                                                "Password resets are handled by your workspace admin. Ask an admin to reset your password from Settings → Administration.",
                                             )
                                         }
                                         className="text-sm font-semibold text-brand-secondary hover:text-brand-secondary_hover"
@@ -344,7 +350,10 @@ export const LoginPage = () => {
                                     />
                                 </div>
                                 <div className="rounded-xl border border-secondary bg-secondary/60 p-3">
-                                    <p className="text-xs font-semibold uppercase tracking-wide text-quaternary">Password policy</p>
+                                    <div className="flex items-center justify-between">
+                                        <p className="text-xs font-semibold uppercase tracking-wide text-quaternary">Password policy</p>
+                                        <span className="text-[11px] font-medium text-quaternary">{minLength}+ characters</span>
+                                    </div>
                                     <ul className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                                         {checks.map((check) => (
                                             <li key={check.key} className="flex items-center gap-1.5 text-xs">
@@ -383,28 +392,6 @@ export const LoginPage = () => {
                             {!submitting ? <ArrowRight className="size-4" /> : null}
                         </Button>
 
-                        <div className="relative py-1 text-center">
-                            <span className="relative z-10 bg-primary px-3 text-xs uppercase tracking-wider text-quaternary">or</span>
-                            <span className="absolute inset-x-0 top-1/2 h-px bg-border-secondary" />
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2.5">
-                            <Button type="button" color="secondary" size="md" className="w-full" onClick={fillDemo}>
-                                <Globe01 className="size-4" data-icon /> Demo workspace
-                            </Button>
-                            <Button
-                                type="button"
-                                color="secondary"
-                                size="md"
-                                className="w-full"
-                                onClick={() => {
-                                    setMode("register");
-                                    setError(null);
-                                }}
-                            >
-                                <User01 className="size-4" data-icon /> New account
-                            </Button>
-                        </div>
                     </form>
 
                     {mode === "register" ? (
@@ -412,10 +399,7 @@ export const LoginPage = () => {
                             Already have an account?{" "}
                             <button
                                 type="button"
-                                onClick={() => {
-                                    setMode("login");
-                                    setError(null);
-                                }}
+                                onClick={() => switchMode("login")}
                                 className="font-semibold text-brand-secondary hover:text-brand-secondary_hover"
                             >
                                 Sign in
@@ -426,10 +410,7 @@ export const LoginPage = () => {
                             New to BlogFlow?{" "}
                             <button
                                 type="button"
-                                onClick={() => {
-                                    setMode("register");
-                                    setError(null);
-                                }}
+                                onClick={() => switchMode("register")}
                                 className="font-semibold text-brand-secondary hover:text-brand-secondary_hover"
                             >
                                 Create an account
@@ -441,10 +422,10 @@ export const LoginPage = () => {
                         <Lock01 className="size-3.5" />
                         Passwords are hashed with scrypt and validated on the server.
                     </div>
-                    <div className="mt-4 rounded-xl border border-dashed border-secondary bg-secondary/40 p-3 text-center text-xs text-tertiary">
-                        <p className="font-medium text-secondary">Demo account</p>
-                        <p className="mt-0.5 font-mono text-[11px]">
-                            demo@blogflow.app · BlogFlow@2026
+                    <div className="mt-4 rounded-xl border border-secondary bg-secondary/40 p-3 text-center text-xs text-tertiary">
+                        <p className="font-medium text-secondary">Production workspace</p>
+                        <p className="mt-0.5">
+                            Accounts are created by you or your admin — there is no shared or demo login.
                         </p>
                     </div>
                 </div>

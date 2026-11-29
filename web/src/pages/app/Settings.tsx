@@ -14,6 +14,7 @@ import {
     InfoCircle,
     Key01,
     Lock01,
+    Mail01,
     RefreshCw03,
     Server01,
     Shield01,
@@ -33,12 +34,12 @@ import { Toggle } from "@/components/base/toggle/toggle";
 import { Card, CardHeader, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
 import { Meter, tones } from "@/components/app/widgets";
 import { Modal } from "@/components/app/Modal";
-import { api, type ApiKey, type ApiSettings, type McpServer, type Policy } from "@/lib/api";
+import { api, type ApiKey, type ApiSettings, type McpServer, type Member, type Policy } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatDate, formatDateTime, relativeTime, useCopy } from "@/lib/format";
 import { cx } from "@/utils/cx";
 
-type Tab = "account" | "password" | "recycle" | "mcp" | "api";
+type Tab = "account" | "password" | "recycle" | "mcp" | "api" | "admin";
 
 const TABS: { key: Tab; label: string; description: string; icon: typeof Shield01 }[] = [
     { key: "account", label: "Account", description: "Profile and sign-in", icon: User01 },
@@ -46,10 +47,13 @@ const TABS: { key: Tab; label: string; description: string; icon: typeof Shield0
     { key: "recycle", label: "API recycle period", description: "When posts leave your platform", icon: ClockRewind },
     { key: "mcp", label: "MCP servers", description: "Tools your agents can call", icon: Server01 },
     { key: "api", label: "API keys", description: "Machine access + rotation", icon: Key01 },
+    { key: "admin", label: "Administration", description: "Members and signup policy", icon: ShieldTick },
 ];
 
 export const Settings = () => {
+    const { user } = useAuth();
     const [params, setParams] = useSearchParams();
+    const visibleTabs = TABS.filter((item) => item.key !== "admin" || user?.isAdmin);
     const initial = (params.get("tab") as Tab) || "account";
     const [tab, setTab] = useState<Tab>(TABS.some((item) => item.key === initial) ? initial : "account");
 
@@ -57,6 +61,10 @@ export const Settings = () => {
         const next = params.get("tab") as Tab;
         if (next && TABS.some((item) => item.key === next)) setTab(next);
     }, [params]);
+
+    useEffect(() => {
+        if (tab === "admin" && user && !user.isAdmin) setTab("account");
+    }, [tab, user]);
 
     const changeTab = (next: Tab) => {
         setTab(next);
@@ -73,7 +81,7 @@ export const Settings = () => {
 
             <div className="grid gap-5 lg:grid-cols-[260px_1fr]">
                 <nav className="h-fit rounded-2xl border border-secondary bg-primary p-2 lg:sticky lg:top-24">
-                    {TABS.map((item) => (
+                    {visibleTabs.map((item) => (
                         <button
                             key={item.key}
                             type="button"
@@ -111,6 +119,7 @@ export const Settings = () => {
                     {tab === "recycle" ? <RecycleTab /> : null}
                     {tab === "mcp" ? <McpTab /> : null}
                     {tab === "api" ? <ApiTab onRecycleTab={() => changeTab("recycle")} /> : null}
+                    {tab === "admin" && user?.isAdmin ? <AdminTab /> : null}
                 </div>
             </div>
         </div>
@@ -123,6 +132,26 @@ export const Settings = () => {
 
 const AccountTab = () => {
     const { user, refresh } = useAuth();
+    const [name, setName] = useState(user?.name ?? "");
+    const [savingName, setSavingName] = useState(false);
+
+    useEffect(() => {
+        setName(user?.name ?? "");
+    }, [user?.name]);
+
+    const saveName = async () => {
+        if (name.trim().length < 2) return toast.error("Please enter your full name.");
+        setSavingName(true);
+        try {
+            await api.updateProfile(name.trim());
+            await refresh();
+            toast.success("Profile updated.");
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Could not update the profile.");
+        } finally {
+            setSavingName(false);
+        }
+    };
     const [current, setCurrent] = useState("");
     const [next, setNext] = useState("");
     const [confirm, setConfirm] = useState("");
@@ -167,12 +196,30 @@ const AccountTab = () => {
                 <CardHeader title="Profile" subtitle="How you appear across the workspace" />
                 <div className="grid gap-4 p-5 sm:grid-cols-2">
                     <div>
-                        <Label>Full name</Label>
-                        <p className="mt-1.5 rounded-lg border border-secondary bg-secondary/50 px-3 py-2 text-sm font-medium text-primary">{user?.name}</p>
+                        <Label htmlFor="profile-name">Full name</Label>
+                        <div className="mt-1.5 flex gap-2">
+                            <Input
+                                id="profile-name"
+                                value={name}
+                                onChange={setName}
+                                icon={User01}
+                                className="flex-1"
+                                placeholder="Your name"
+                            />
+                            <Button size="md" color="secondary" onClick={saveName} isLoading={savingName} isDisabled={name.trim() === user?.name}>
+                                Save
+                            </Button>
+                        </div>
                     </div>
                     <div>
                         <Label>Email address</Label>
                         <p className="mt-1.5 rounded-lg border border-secondary bg-secondary/50 px-3 py-2 text-sm font-medium text-primary">{user?.email}</p>
+                    </div>
+                    <div>
+                        <Label>Role</Label>
+                        <p className="mt-1.5 rounded-lg border border-secondary bg-secondary/50 px-3 py-2 text-sm font-medium text-primary">
+                            {user?.isAdmin ? "Workspace admin" : "Member"}
+                        </p>
                     </div>
                     <div>
                         <Label>Member since</Label>
@@ -1076,6 +1123,338 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
                     </div>
                 </div>
             </Modal>
+        </div>
+    );
+};
+
+/* ------------------------------------------------------------------ *
+ *  Administration (admin only)
+ * ------------------------------------------------------------------ */
+
+const AdminTab = () => {
+    const { user, refresh } = useAuth();
+    const [policy, setPolicy] = useState<Policy | null>(null);
+    const [members, setMembers] = useState<Member[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [savingPolicy, setSavingPolicy] = useState(false);
+    const [preview, setPreview] = useState("");
+    const [checks, setChecks] = useState<{ key: string; label: string; met: boolean; enabled: boolean }[]>([]);
+
+    const [newMember, setNewMember] = useState({ name: "", email: "", password: "", role: "user" });
+    const [adding, setAdding] = useState(false);
+    const [resetFor, setResetFor] = useState<Member | null>(null);
+    const [resetPassword, setResetPassword] = useState("");
+
+    const load = async () => {
+        try {
+            const [policyResult, memberResult] = await Promise.all([api.adminPolicy(), api.members()]);
+            setPolicy(policyResult.policy);
+            setMembers(memberResult.users);
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Could not load the administration data.");
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        load();
+    }, []);
+
+    useEffect(() => {
+        if (!preview) {
+            setChecks([]);
+            return;
+        }
+        const timer = setTimeout(() => {
+            api.previewSignup(preview).then((result) => setChecks(result.checks)).catch(() => undefined);
+        }, 200);
+        return () => clearTimeout(timer);
+    }, [preview]);
+
+    if (loading || !policy) return <Skeleton className="h-[520px] rounded-2xl" />;
+
+    const update = (patch: Partial<Policy>) => setPolicy({ ...policy, ...patch });
+
+    const savePolicy = async () => {
+        setSavingPolicy(true);
+        try {
+            const { policy: saved } = await api.saveAdminPolicy(policy);
+            setPolicy(saved);
+            toast.success("Workspace policy saved. It applies to every new signup.");
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Could not save the policy.");
+        } finally {
+            setSavingPolicy(false);
+        }
+    };
+
+    const addMember = async () => {
+        if (newMember.name.trim().length < 2) return toast.error("Enter the person's full name.");
+        if (!newMember.email.includes("@")) return toast.error("Enter a valid email address.");
+        setAdding(true);
+        try {
+            await api.addMember({ ...newMember, name: newMember.name.trim(), email: newMember.email.trim() });
+            toast.success(`${newMember.email.trim()} can now sign in. Share the starting password securely.`);
+            setNewMember({ name: "", email: "", password: "", role: "user" });
+            await load();
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Could not create the account.");
+        } finally {
+            setAdding(false);
+        }
+    };
+
+    const toggleMember = async (member: Member) => {
+        try {
+            await api.updateMember(member.id, { disabled: !member.disabled_at });
+            toast.success(member.disabled_at ? `${member.email} re-enabled.` : `${member.email} disabled and signed out.`);
+            await load();
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Could not update the account.");
+        }
+    };
+
+    const changeRole = async (member: Member, role: string) => {
+        try {
+            await api.updateMember(member.id, { role });
+            toast.success(`${member.email} is now ${role === "admin" ? "an admin" : "a member"}.`);
+            await load();
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Could not change the role.");
+        }
+    };
+
+    const submitReset = async () => {
+        if (!resetFor) return;
+        try {
+            await api.resetMemberPassword(resetFor.id, resetPassword);
+            toast.success(`Password reset for ${resetFor.email}. All their sessions were signed out.`);
+            setResetFor(null);
+            setResetPassword("");
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Could not reset the password.");
+        }
+    };
+
+    const toggle = (key: "require_upper" | "require_lower" | "require_number" | "require_symbol") =>
+        update({ [key]: policy[key] ? 0 : 1 } as Partial<Policy>);
+
+    return (
+        <div className="space-y-5">
+            <Card>
+                <CardHeader
+                    title="Workspace password policy"
+                    subtitle="Enforced by the server on every signup and password change"
+                />
+                <div className="space-y-5 p-5">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                        <div>
+                            <Label htmlFor="admin-min">Minimum length</Label>
+                            <Input
+                                id="admin-min"
+                                type="number"
+                                value={String(policy.min_length)}
+                                onChange={(value) => update({ min_length: Number(value) })}
+                                className="mt-1.5"
+                            />
+                            <p className="mt-1 text-xs text-quaternary">8 – 64 characters.</p>
+                        </div>
+                        <div>
+                            <Label htmlFor="admin-expiry">Expire passwords after (days)</Label>
+                            <Input
+                                id="admin-expiry"
+                                type="number"
+                                value={String(policy.expiry_days)}
+                                onChange={(value) => update({ expiry_days: Number(value) })}
+                                className="mt-1.5"
+                            />
+                            <p className="mt-1 text-xs text-quaternary">0 = never expires. Users are warned before it lapses.</p>
+                        </div>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                        {(
+                            [
+                                ["require_upper", "Require an uppercase letter"],
+                                ["require_lower", "Require a lowercase letter"],
+                                ["require_number", "Require a number"],
+                                ["require_symbol", "Require a symbol"],
+                            ] as const
+                        ).map(([key, label]) => (
+                            <label
+                                key={key}
+                                className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-secondary px-3 py-2.5"
+                            >
+                                <span className="text-sm text-secondary">{label}</span>
+                                <Checkbox isSelected={Boolean(policy[key])} onChange={() => toggle(key)} size="sm" />
+                            </label>
+                        ))}
+                    </div>
+                    <div className="rounded-xl border border-secondary bg-secondary/40 p-3">
+                        <Label htmlFor="admin-preview">Try a password</Label>
+                        <Input
+                            id="admin-preview"
+                            type="text"
+                            value={preview}
+                            onChange={setPreview}
+                            placeholder="Type to test the rules"
+                            className="mt-1.5"
+                            icon={Lock01}
+                        />
+                        {checks.length ? (
+                            <ul className="mt-3 grid gap-1.5 sm:grid-cols-2">
+                                {checks.map((check) => (
+                                    <li key={check.key} className="flex items-center gap-1.5 text-xs">
+                                        <span
+                                            className={cx(
+                                                "flex size-4 items-center justify-center rounded-full",
+                                                check.met ? "bg-success-100" : "bg-tertiary",
+                                            )}
+                                        >
+                                            <Check className={cx("size-2.5 stroke-[3px]", check.met ? "text-success-700" : "text-fg-quaternary")} />
+                                        </span>
+                                        <span className={check.met ? "text-secondary" : "text-tertiary"}>{check.label}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                        ) : null}
+                    </div>
+                    <div className="flex justify-end border-t border-secondary pt-4">
+                        <Button size="sm" color="primary" onClick={savePolicy} isLoading={savingPolicy}>
+                            Save workspace policy
+                        </Button>
+                    </div>
+                </div>
+            </Card>
+
+            <Card>
+                <CardHeader title="Add an account" subtitle="Creates a member who can sign in immediately" />
+                <div className="grid gap-4 p-5 sm:grid-cols-2">
+                    <div>
+                        <Label htmlFor="m-name">Full name</Label>
+                        <Input id="m-name" value={newMember.name} onChange={(value) => setNewMember({ ...newMember, name: value })} className="mt-1.5" />
+                    </div>
+                    <div>
+                        <Label htmlFor="m-email">Email address</Label>
+                        <Input
+                            id="m-email"
+                            type="email"
+                            value={newMember.email}
+                            onChange={(value) => setNewMember({ ...newMember, email: value })}
+                            className="mt-1.5"
+                            icon={Mail01}
+                        />
+                    </div>
+                    <div>
+                        <Label htmlFor="m-password">Starting password</Label>
+                        <Input
+                            id="m-password"
+                            type="text"
+                            value={newMember.password}
+                            onChange={(value) => setNewMember({ ...newMember, password: value })}
+                            className="mt-1.5"
+                            icon={Lock01}
+                            placeholder="Meets the workspace policy"
+                        />
+                    </div>
+                    <div>
+                        <Label htmlFor="m-role">Role</Label>
+                        <select
+                            id="m-role"
+                            value={newMember.role}
+                            onChange={(event) => setNewMember({ ...newMember, role: event.target.value })}
+                            className="mt-1.5 w-full rounded-lg border border-secondary bg-primary px-3 py-2 text-sm text-primary"
+                        >
+                            <option value="user">Member</option>
+                            <option value="admin">Admin</option>
+                        </select>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 border-t border-secondary pt-4 sm:col-span-2">
+                        <p className="text-xs text-quaternary">
+                            The person should change this password after signing in. It is stored only as a scrypt hash.
+                        </p>
+                        <Button size="sm" color="primary" onClick={addMember} isLoading={adding}>
+                            Create account
+                        </Button>
+                    </div>
+                </div>
+            </Card>
+
+            <Card>
+                <CardHeader title={`Members (${members.length})`} subtitle="Roles, access, and password resets" />
+                <div className="divide-y divide-border-secondary">
+                    {members.map((member) => (
+                        <div key={member.id} className="flex flex-wrap items-center gap-3 px-5 py-3.5">
+                            <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-semibold text-primary">
+                                    {member.name}
+                                    {member.id === user?.id ? <span className="ml-2 text-xs font-normal text-quaternary">(you)</span> : null}
+                                </p>
+                                <p className="truncate text-xs text-tertiary">{member.email}</p>
+                            </div>
+                            <StatusPill status={member.disabled_at ? "disabled" : member.role} />
+                            <span className="hidden text-xs text-quaternary sm:block">
+                                {member.last_login_at ? `last seen ${relativeTime(member.last_login_at)}` : "never signed in"}
+                            </span>
+                            <select
+                                value={member.role}
+                                disabled={member.id === user?.id}
+                                onChange={(event) => changeRole(member, event.target.value)}
+                                className="rounded-lg border border-secondary bg-primary px-2 py-1.5 text-xs text-secondary disabled:opacity-50"
+                            >
+                                <option value="user">Member</option>
+                                <option value="admin">Admin</option>
+                            </select>
+                            <Button size="sm" color="secondary" onClick={() => setResetFor(member)}>
+                                <Key01 className="size-3.5" data-icon /> Reset
+                            </Button>
+                            <Button
+                                size="sm"
+                                color="secondary"
+                                isDisabled={member.id === user?.id}
+                                onClick={() => toggleMember(member)}
+                            >
+                                {member.disabled_at ? "Enable" : "Disable"}
+                            </Button>
+                        </div>
+                    ))}
+                </div>
+            </Card>
+
+            <Modal isOpen={Boolean(resetFor)} onClose={() => setResetFor(null)} title={`Reset password for ${resetFor?.email ?? ""}`}>
+                <div className="space-y-4">
+                    <div>
+                        <Label htmlFor="reset-password">New password</Label>
+                        <Input
+                            id="reset-password"
+                            type="text"
+                            value={resetPassword}
+                            onChange={setResetPassword}
+                            className="mt-1.5"
+                            icon={Lock01}
+                            placeholder="Must meet that account's policy"
+                        />
+                    </div>
+                    <p className="text-xs text-quaternary">
+                        This signs the person out of every device. Share the new password over a secure channel.
+                    </p>
+                    <div className="flex justify-end gap-2">
+                        <Button size="sm" color="secondary" onClick={() => setResetFor(null)}>
+                            Cancel
+                        </Button>
+                        <Button size="sm" color="primary" onClick={submitReset} isDisabled={resetPassword.length < 8}>
+                            Reset password
+                        </Button>
+                    </div>
+                </div>
+            </Modal>
+
+            <p className="text-xs text-quaternary">
+                Signed in as {user?.email}. At least one admin must stay active; you cannot demote or disable your own account.
+            </p>
+            <button type="button" onClick={() => refresh()} className="sr-only">
+                refresh
+            </button>
         </div>
     );
 };

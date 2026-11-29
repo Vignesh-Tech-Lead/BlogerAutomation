@@ -4,15 +4,21 @@ import cookieParser from "cookie-parser";
 import { attachUser, authRouter } from "./routes-auth.js";
 import { api } from "./routes-api.js";
 import { ensureSchemaOnce } from "./schema.js";
-import { seed } from "./seed.js";
+import { ensureBootstrapAdmin } from "./provision.js";
+import { normalizeEmail } from "./provision.js";
 
 /**
  * The whole HTTP app. Imported by both the local dev server (index.js) and the
  * Vercel serverless function (../api/index.js), so behaviour is identical.
+ *
+ * This is a production application: it ships with an empty database. No demo
+ * workspace, no sample posts, no shared credentials — the only account that can
+ * exist is one the operator provisions or a real person creates.
  */
 export const app = express();
 
 app.disable("x-powered-by");
+app.set("trust proxy", 1);
 app.use(express.json({ limit: "2mb" }));
 app.use(cookieParser());
 app.use(attachUser);
@@ -33,11 +39,14 @@ app.get("/api/health", async (_req, res) => {
     try {
         const { sql } = await import("./db.js");
         const [{ users }] = await sql`SELECT COUNT(*)::int AS users FROM users`;
+        const [{ admins }] = await sql`SELECT COUNT(*)::int AS admins FROM users WHERE role = 'admin'`;
         res.json({
             ok: true,
             service: "blogflow-api",
             database: "supabase-postgres",
+            environment: process.env.VERCEL_ENV || process.env.NODE_ENV || "development",
             users,
+            admins,
             latencyMs: Date.now() - started,
             time: new Date().toISOString(),
         });
@@ -58,13 +67,11 @@ app.use("/api", api);
 
 app.use((req, res) => res.status(404).json({ error: `No route for ${req.method} ${req.originalUrl}` }));
 
-// eslint-disable-next-line no-unused-vars
 const isDbError = (error) =>
     Boolean(error.code) &&
-    ["ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "28P01", "3D000", "0A000", "XX000", "57P01"].includes(
-        String(error.code),
-    );
+    ["ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "28P01", "3D000", "0A000", "XX000", "57P01"].includes(String(error.code));
 
+// eslint-disable-next-line no-unused-vars
 app.use((error, _req, res, _next) => {
     const status = error.status || (isDbError(error) ? 503 : 500);
     if (status >= 500) console.error(error);
@@ -79,18 +86,23 @@ app.use((error, _req, res, _next) => {
     res.status(status).json({ error: error.message || "Something went wrong.", ...(error.extra || {}) });
 });
 
-let seeded = null;
+let booted = null;
 /**
- * Creates the demo workspace once per process. On Vercel this runs on the first
- * request that warms the function; in dev it runs at boot.
+ * One-time production bootstrap per process: schema, then the optional operator
+ * admin account. Safe to call on every request — the promise is shared.
  */
-export function ensureSeed() {
-    if (!seeded) {
-        seeded = seed().catch((error) => {
-            seeded = null;
-            console.error("[seed] failed", error);
+export function ensureBootstrapped() {
+    if (!booted) {
+        booted = (async () => {
+            await ensureSchemaOnce();
+            return ensureBootstrapAdmin();
+        })().catch((error) => {
+            booted = null;
             throw error;
         });
     }
-    return seeded;
+    return booted;
 }
+
+/** Small helper used by the admin routes to resolve the operator email. */
+export const operatorEmail = () => normalizeEmail(process.env.BOOTSTRAP_ADMIN_EMAIL);

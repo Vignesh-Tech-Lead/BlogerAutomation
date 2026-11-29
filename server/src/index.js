@@ -1,6 +1,6 @@
-import { app, ensureSeed } from "./app.js";
+import { app, ensureBootstrapped } from "./app.js";
 import { sql } from "./db.js";
-import { getApiSettings, runRecycleSweep } from "./policy.js";
+import { getApiSettings, getRegistrationPolicy, runRecycleSweep } from "./policy.js";
 
 const PORT = Number(process.env.PORT || 4000);
 
@@ -13,17 +13,24 @@ async function sweepAll() {
     const users = await sql`SELECT id FROM users`;
     for (const { id } of users) {
         const settings = await getApiSettings(id);
-        if (!settings.auto_recycle_enabled) continue;
         const result = await runRecycleSweep(id);
         if (result.recycled.length) {
-            console.log(`[recycler] user ${id}: removed ${result.recycled.length} post(s) past their recycle period`);
+            console.log(
+                `[recycler] user ${id}: removed ${result.recycled.length} post(s) past their ${settings.recycle_period_days}-day period`,
+            );
         }
     }
 }
 
 async function boot() {
     try {
-        await ensureSeed();
+        const result = await ensureBootstrapped();
+        const policy = await getRegistrationPolicy();
+        console.log(
+            `[boot] schema ready · signup policy ${policy.min_length} chars · ${
+                result?.created ? "admin provisioned" : result?.awaitingFirstSignup ? "awaiting first signup (becomes admin)" : "admin present"
+            }`,
+        );
         await sweepAll();
     } catch (error) {
         console.error("[boot] database not ready:", error.message);
