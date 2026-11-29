@@ -112,7 +112,13 @@ export async function testApplication({ url, apiKey, api }) {
     }
 }
 
-/** Publish an article to a linked application (used by the publish action). */
+/**
+ * Publish an article to a linked application.
+ *
+ * Forem takes `POST /api/articles` with an `article` object and answers with the
+ * created article (`id`, `url`, `published`). A draft (`published: false`) is
+ * still created remotely, which is why the caller stores the remote id either way.
+ */
 export async function publishArticle({ url, apiKey, api, article }) {
     const mcp = api ?? {};
     const publish = mcp.publish ?? { method: "POST", path: "/api/articles" };
@@ -126,6 +132,35 @@ export async function publishArticle({ url, apiKey, api, article }) {
         body: { article },
     });
     if (!result.ok) throw new Error(describe(result.status, result.text?.slice(0, 160)));
+    const created = result.payload ?? {};
+    return {
+        ...created,
+        remote_id: created.id == null ? "" : String(created.id),
+        remote_url: created.url || created.canonical_url || "",
+    };
+}
+
+/**
+ * Take a published article down again — used when a post is recycled or an
+ * article is removed from an application. Forem treats this as "unpublish" and
+ * accepts an empty body, which is why no article payload is sent.
+ */
+export async function unpublishArticle({ url, apiKey, api, remoteId }) {
+    const mcp = api ?? {};
+    const path = mcp.publish?.path ?? "/api/articles";
+    const endpoint = `${resolve(normaliseBaseUrl(url), path)}/${encodeURIComponent(remoteId)}`;
+    const result = await request({
+        url: endpoint,
+        method: "PUT",
+        apiKey,
+        keyHeader: mcp.key_header ?? "api-key",
+        accept: mcp.accept ?? "application/vnd.forem.api-v1+json",
+        body: { article: { published: false } },
+    });
+    // A 404 means the article is already gone, which is the outcome we wanted.
+    if (!result.ok && result.status !== 404) {
+        throw new Error(describe(result.status, result.text?.slice(0, 160)));
+    }
     return result.payload;
 }
 

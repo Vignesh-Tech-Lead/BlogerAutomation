@@ -218,6 +218,27 @@ export async function ensureSchema() {
             sync_platforms TEXT NOT NULL DEFAULT ''
         )`);
 
+    // Publish records: what happened when a post was pushed to a linked application.
+    // One row per post + application keeps the remote id (needed to take the article
+    // down again) and the error, when there was one.
+    await optional(`
+        CREATE TABLE IF NOT EXISTS publish_records (
+            id                TEXT PRIMARY KEY,
+            user_id           INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            post_id           TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+            app_id            TEXT NOT NULL,
+            app_name          TEXT NOT NULL DEFAULT '',
+            remote_id         TEXT,
+            remote_url        TEXT,
+            sync_mode         TEXT NOT NULL DEFAULT 'manual',
+            ok                INTEGER NOT NULL DEFAULT 0,
+            message           TEXT NOT NULL DEFAULT '',
+            created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+            unpublished_at    TIMESTAMPTZ
+        )`);
+    await optional(`CREATE INDEX IF NOT EXISTS idx_publish_records_post ON publish_records(user_id, post_id)`);
+    await optional(`CREATE INDEX IF NOT EXISTS idx_publish_records_app ON publish_records(user_id, app_id)`);
+
     await optional(`CREATE INDEX IF NOT EXISTS idx_posts_user ON posts(user_id)`);
     await optional(`CREATE INDEX IF NOT EXISTS idx_posts_status ON posts(user_id, status)`);
     await optional(`CREATE INDEX IF NOT EXISTS idx_posts_unpublish ON posts(user_id, unpublish_at)`);

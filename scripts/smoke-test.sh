@@ -136,6 +136,27 @@ if [ -n "$FAKE" ]; then
   check "linked app keeps a masked key hint" 1 "$(echo "$LINKED" | grep -c '"api_key_hint":"')"
   check "api key never returned" 0 "$(echo "$LINKED" | grep -c forem-valid-key-123 || true)"
   check "saved connection tests with its stored key" true "$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/$LA/test | jget 'String(j.ok)')"
+
+  # Publishing has to reach the application, not just flip a status column.
+  PUBNEW=$(curl -s -b /tmp/u.txt -X POST $B/posts -H "$J" -d '{"title":"Article that must reach the application","content":"Body for the publish test.","category":"Automation","tags":["devto"]}')
+  PUBID=$(echo "$PUBNEW" | jget 'j.post.id')
+  SENDRES=$(curl -s -b /tmp/u.txt -X POST $B/posts/$PUBID/publish/$LA)
+  check "manual send is accepted by the application" true "$(echo "$SENDRES" | jget 'String(j.result.ok)')"
+  check "the application returns the article url" true "$(echo "$SENDRES" | grep -c 'article/' | awk '{print ($1>0)?"true":"false"}')"
+  check "the article exists on the application" 1 "$(curl -s -H 'api-key: forem-valid-key-123' $FAKE/api/articles | grep -c 'must reach the application')"
+  check "the post records where it lives" 1 "$(curl -s -b /tmp/u.txt $B/posts/$PUBID | grep -c '"remote_url":"http://127.0.0.1')"
+
+  # Auto-publish is on for a library application, so a local publish reaches it too.
+  AUTONEW=$(curl -s -b /tmp/u.txt -X POST $B/posts -H "$J" -d '{"title":"Auto published article","content":"Auto body.","category":"Automation"}')
+  AUTOID=$(echo "$AUTONEW" | jget 'j.post.id')
+  AUTORES=$(curl -s -b /tmp/u.txt -X POST $B/posts/$AUTOID/publish)
+  check "publish reports the application that took it" "DEV Community" "$(echo "$AUTORES" | jget 'j.publish.synced[0]')"
+  check "sync_platforms lists the live application" "DEV Community" "$(echo "$AUTORES" | jget 'j.post.sync_platforms[0]')"
+  check "auto article is on the application" 1 "$(curl -s -H 'api-key: forem-valid-key-123' $FAKE/api/articles | grep -c 'Auto published article')"
+  DELRES=$(curl -s -b /tmp/u.txt -X DELETE $B/posts/$PUBID/publish/$LA)
+  check "removing from the application is reported" true "$(echo "$DELRES" | jget 'String(j.ok)')"
+  check "automatic article is taken down when the post is recycled" true "$(curl -s -b /tmp/u.txt -X POST $B/posts/$AUTOID/recycle | jget 'String(j.publish.results[0].ok)')"
+  check "recycled article is unpublished on the application" 0 "$(curl -s -H 'api-key: forem-valid-key-123' $FAKE/api/articles | jget 'j.filter(a=>a.title==="Auto published article"&&a.published).length')"
   curl -s -b /tmp/u.txt -X DELETE $B/linked-apps/$LA > /dev/null
 else
   check "test refuses a missing key" 400 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d '{"library_id":"devto"}')"

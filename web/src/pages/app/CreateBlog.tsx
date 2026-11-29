@@ -54,8 +54,17 @@ export const CreateBlog = () => {
                     .filter(Boolean) as never,
             });
             if (publish) {
-                const { post: published } = await api.publishPost(post.id);
-                toast.success(`Published. Recycle date: ${new Date(published.unpublish_at || Date.now()).toLocaleDateString()}`);
+                const { post: published, publish: report } = await api.publishPost(post.id);
+                const synced = report?.synced ?? [];
+                const failed = report?.failed ?? [];
+                if (synced.length) {
+                    toast.success(`Published to ${synced.join(", ")}. Recycle date: ${new Date(published.unpublish_at || Date.now()).toLocaleDateString()}`);
+                } else if (failed.length) {
+                    // The post is live here, but no application took it — say so plainly.
+                    toast.error(`Saved, but no application accepted it: ${failed.map((row) => `${row.app} — ${row.message}`).join("; ")}`);
+                } else {
+                    toast.success(`Published. Recycle date: ${new Date(published.unpublish_at || Date.now()).toLocaleDateString()}`);
+                }
             } else {
                 toast.success("Draft saved.");
             }

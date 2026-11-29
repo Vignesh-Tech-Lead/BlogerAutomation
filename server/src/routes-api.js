@@ -2,7 +2,7 @@ import express from "express";
 import { sql, nowIso } from "./db.js";
 import { addDays, createApiSecret, encryptCredential, newId, sha256 } from "./security.js";
 import { APPLICATION_LIBRARY, FOREM_ACCEPT, libraryEntry } from "./library.js";
-import { appApiForKey, normaliseBaseUrl, testApplication } from "./forem.js";
+import { appApiForKey, normaliseBaseUrl, publishArticle, testApplication, unpublishArticle } from "./forem.js";
 import {
     API_KEY_ROTATION_DAYS,
     annotateKey,
@@ -151,6 +151,159 @@ api.get(
 );
 
 /* ------------------------------------------------------------------ *
+ *  Publishing to linked applications
+ * ------------------------------------------------------------------ *
+ *  "Published" has to mean the article exists somewhere the reader can reach,
+ *  so a publish is not finished until every connected application that is set to
+ *  receive posts has answered. Each attempt is recorded in publish_records, and
+ *  the post's sync_platforms lists only the applications that accepted it.
+ * ------------------------------------------------------------------ */
+
+/** The article shape a Forem instance expects for `POST /api/articles`. */
+const foremArticle = (post, { published = true } = {}) => {
+    const tags = parseTags(post.tags).slice(0, 4);
+    const body = {
+        title: post.title,
+        body_markdown: post.content || post.excerpt || post.title,
+        published,
+        // Series is what Forem calls a category; it is created on first use.
+        ...(post.category && post.category !== "General" ? { series: post.category } : {}),
+        ...(tags.length ? { tags: tags.join(", ") } : {}),
+    };
+    if (post.excerpt) body.description = post.excerpt.slice(0, 250);
+    return body;
+};
+
+/** Applications that should receive a post when it is published. */
+const publishTargets = async (userId) =>
+    sql`
+        SELECT * FROM linked_applications
+        WHERE user_id = ${userId}`;
+
+/**
+ * Push one post to one application and record the outcome. Never throws for a
+ * remote failure — the caller reports it — but a missing key is an error worth
+ * surfacing per application.
+ */
+async function pushToApplication({ userId, post, app, mode }) {
+    const { api, apiKey } = appApiForKey(app);
+    const record = {
+        id: newId("push"),
+        userId,
+        postId: post.id,
+        appId: app.id,
+        appName: app.name,
+        mode,
+    };
+
+    if (!apiKey) {
+        const message = "No API key is stored for this application — add one and test it.";
+        await recordPublish({ ...record, ok: 0, message });
+        return { app_id: app.id, app: app.name, ok: false, message };
+    }
+
+    try {
+        const created = await publishArticle({ url: app.url, apiKey, api, article: foremArticle(post) });
+        await recordPublish({
+            ...record,
+            ok: 1,
+            remoteId: created.remote_id,
+            remoteUrl: created.remote_url,
+            message: created.remote_url ? `Published to ${created.remote_url}` : "Published.",
+        });
+        return {
+            app_id: app.id,
+            app: app.name,
+            ok: true,
+            remote_id: created.remote_id,
+            url: created.remote_url,
+            message: created.remote_url ? `Live at ${created.remote_url}` : "Published.",
+        };
+    } catch (error) {
+        const message = error instanceof Error ? error.message : "The application could not be reached.";
+        await recordPublish({ ...record, ok: 0, message });
+        return { app_id: app.id, app: app.name, ok: false, message };
+    }
+}
+
+async function recordPublish({ id, userId, postId, appId, appName, mode, ok, remoteId, remoteUrl, message }) {
+    await sql`
+        INSERT INTO publish_records (id, user_id, post_id, app_id, app_name, remote_id, remote_url, sync_mode, ok, message)
+        VALUES (${id}, ${userId}, ${postId}, ${appId}, ${appName}, ${remoteId ?? null}, ${remoteUrl ?? null},
+                ${mode}, ${ok}, ${message})`;
+}
+
+/** Where a post has actually been published, newest attempt per application. */
+const publishStatus = async (userId, postId) =>
+    sql`
+        SELECT DISTINCT ON (app_id) app_id, app_name, remote_id, remote_url, sync_mode, ok, message, created_at, unpublished_at
+        FROM publish_records
+        WHERE user_id = ${userId} AND post_id = ${postId}
+        ORDER BY app_id, created_at DESC`;
+
+/** Push a post to every application that takes posts automatically. */
+async function publishToTargets(userId, post, mode = "auto") {
+    const apps = (await publishTargets(userId)).filter((app) => Number(app.auto_publish) === 1);
+    const results = [];
+    // Sequential on purpose: a handful of applications, and a rate-limited API is
+    // easier to reason about one request at a time.
+    for (const app of apps) {
+        results.push(await pushToApplication({ userId, post, app, mode }));
+    }
+    return results;
+}
+
+/** The names of the applications that accepted a post. */
+const acceptedNames = (results) => results.filter((result) => result.ok).map((result) => result.app);
+
+/**
+ * `sync_platforms` is the post's answer to "where is this live?" — recompute it
+ * from the publish records instead of setting it by hand in each route.
+ */
+async function refreshSyncPlatforms(userId, postId) {
+    const live = (await publishStatus(userId, postId)).filter((row) => row.ok && !row.unpublished_at);
+    await sql`
+        UPDATE posts SET sync_platforms = ${live.map((row) => row.app_name).join(",")}
+        WHERE id = ${postId} AND user_id = ${userId}`;
+    return live.map((row) => row.app_name);
+}
+
+/** Human sentence for the activity log, listing whatever went wrong. */
+const publishSummary = (results) => {
+    if (!results.length) return "No application is set to receive posts automatically.";
+    const ok = results.filter((result) => result.ok);
+    const failed = results.filter((result) => !result.ok);
+    const parts = [];
+    if (ok.length) parts.push(`published to ${ok.map((result) => result.app).join(", ")}`);
+    if (failed.length) {
+        parts.push(`${failed.map((result) => `${result.app}: ${result.message}`).join("; ")}`);
+    }
+    return parts.join(" — ");
+};
+
+/** Take a post down from the applications that took it automatically. */
+async function unpublishFromTargets(userId, post) {
+    const records = await sql`
+        SELECT p.*, a.url, a.api, a.api_key_encrypted, a.name AS live_name
+        FROM publish_records p
+        JOIN linked_applications a ON a.id = p.app_id AND a.user_id = p.user_id
+        WHERE p.user_id = ${userId} AND p.post_id = ${post.id}
+          AND p.ok = 1 AND p.sync_mode = 'auto' AND p.unpublished_at IS NULL`;
+    const results = [];
+    for (const record of records) {
+        const { api, apiKey } = appApiForKey(record);
+        try {
+            await unpublishArticle({ url: record.url, apiKey, api, remoteId: record.remote_id });
+            await sql`UPDATE publish_records SET unpublished_at = ${nowIso()} WHERE id = ${record.id}`;
+            results.push({ app: record.app_name, ok: true });
+        } catch (error) {
+            results.push({ app: record.app_name, ok: false, message: error instanceof Error ? error.message : "Could not remove the article." });
+        }
+    }
+    return results;
+}
+
+/* ------------------------------------------------------------------ *
  *  Posts
  * ------------------------------------------------------------------ */
 
@@ -183,7 +336,12 @@ api.get(
 api.get(
     "/posts/:id",
     asyncRoute(async (req, res) => {
-        res.json({ post: serializePost(await getPostOrThrow(req.user.id, req.params.id)) });
+        const post = await getPostOrThrow(req.user.id, req.params.id);
+        res.json({
+            post: serializePost(post),
+            // Where this post actually is, per application.
+            publish: await publishStatus(req.user.id, post.id),
+        });
     }),
 );
 
@@ -244,24 +402,39 @@ api.post(
         const settings = await getPublishSettings(userId);
         const now = nowIso();
         const unpublishAt = settings.auto_recycle_enabled ? computeUnpublishAt(now, settings.recycle_period_days) : null;
-        const platforms = (
-            await sql`
-                SELECT name FROM linked_applications
-                WHERE user_id = ${userId} AND status = 'connected' AND auto_publish = 1`
-        )
-            .map((row) => row.name)
-            .join(",");
+
+        // Publishing is only finished when the applications have the article. The
+        // post becomes "published" locally first so a slow application cannot lose
+        // a post that is already live somewhere.
+        const results = await publishToTargets(userId, post, "auto");
+        const accepted = acceptedNames(results);
+        const failed = results.filter((result) => !result.ok);
+
         await sql`
             UPDATE posts SET status = 'published', published_at = ${now}, unpublish_at = ${unpublishAt},
-                recycled_at = NULL, sync_platforms = ${platforms}, updated_at = ${now}
+                recycled_at = NULL, updated_at = ${now}
             WHERE id = ${post.id}`;
+        // Where it is live: everything the applications hold, automatic or asked for.
+        await refreshSyncPlatforms(userId, post.id);
         await logActivity(
             userId,
-            "published",
-            `Published “${post.title}”${platforms ? ` to ${platforms.split(",").length} platforms` : ""}. Recycle date ${new Date(unpublishAt).toLocaleDateString()}.`,
+            failed.length ? "attention" : "published",
+            `Published “${post.title}” — ${publishSummary(results)}. ` +
+                `${unpublishAt ? `Recycle date ${new Date(unpublishAt).toLocaleDateString()}.` : "No recycle date."}`,
             post.id,
         );
-        res.json({ post: serializePost(await getPostOrThrow(userId, post.id)) });
+        if (failed.length) {
+            // The post is live locally; the caller shows which applications refused.
+            await logActivity(userId, "attention", `Could not publish “${post.title}” to ${failed.map((r) => r.app).join(", ")}.`, post.id);
+        }
+        res.status(failed.length && !accepted.length ? 502 : 200).json({
+            post: serializePost(await getPostOrThrow(userId, post.id)),
+            publish: {
+                results,
+                synced: accepted,
+                failed: failed.map(({ app, message }) => ({ app, message })),
+            },
+        });
     }),
 );
 
@@ -271,11 +444,29 @@ api.post(
         const userId = req.user.id;
         const post = await getPostOrThrow(userId, req.params.id);
         const now = nowIso();
+        // Take the article down before calling the post recycled; a remote failure is
+        // reported instead of pretending the article is gone.
+        const results = await unpublishFromTargets(userId, post);
         await sql`
-            UPDATE posts SET status = 'recycled', recycled_at = ${now}, sync_platforms = '', updated_at = ${now}
+            UPDATE posts SET status = 'recycled', recycled_at = ${now}, updated_at = ${now}
             WHERE id = ${post.id}`;
-        await logActivity(userId, "recycled", `“${post.title}” was removed from the published application and moved to recycled.`, post.id);
-        res.json({ post: serializePost(await getPostOrThrow(userId, post.id)) });
+        await refreshSyncPlatforms(userId, post.id);
+        const failed = results.filter((result) => !result.ok);
+        await logActivity(
+            userId,
+            failed.length ? "attention" : "recycled",
+            `“${post.title}” moved to recycled` +
+                (results.length
+                    ? ` — removed from ${results.filter((r) => r.ok).map((r) => r.app).join(", ") || "no application"}` +
+                      (failed.length ? `; could not remove from ${failed.map((r) => `${r.app} (${r.message})`).join("; ")}` : "")
+                    : "") +
+                ".",
+            post.id,
+        );
+        res.json({
+            post: serializePost(await getPostOrThrow(userId, post.id)),
+            publish: { results },
+        });
     }),
 );
 
@@ -289,6 +480,58 @@ api.post(
             WHERE id = ${post.id}`;
         await logActivity(userId, "draft", `Restored “${post.title}” to drafts.`, post.id);
         res.json({ post: serializePost(await getPostOrThrow(userId, post.id)) });
+    }),
+);
+
+/**
+ * Send a post to one application on demand — the "Test post" / "send now" action.
+ * This is how a post reaches an application whose auto-publish is off.
+ */
+api.post(
+    "/posts/:id/publish/:appId",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const post = await getPostOrThrow(userId, req.params.id);
+        const app = await appForUser(userId, req.params.appId);
+        const result = await pushToApplication({ userId, post, app, mode: "manual" });
+        if (result.ok) await refreshSyncPlatforms(userId, post.id);
+        await logActivity(
+            userId,
+            result.ok ? "published" : "attention",
+            result.ok
+                ? `Sent “${post.title}” to ${app.name}${result.url ? ` — ${result.url}` : ""}.`
+                : `Could not send “${post.title}” to ${app.name}: ${result.message}`,
+            post.id,
+        );
+        res.status(result.ok ? 200 : 502).json({ result, publish: await publishStatus(userId, post.id) });
+    }),
+);
+
+/** Take this post down from one application. */
+api.delete(
+    "/posts/:id/publish/:appId",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const post = await getPostOrThrow(userId, req.params.id);
+        const app = await appForUser(userId, req.params.appId);
+        const [record] = await sql`
+            SELECT * FROM publish_records
+            WHERE user_id = ${userId} AND post_id = ${post.id} AND app_id = ${app.id}
+              AND ok = 1 AND unpublished_at IS NULL
+            ORDER BY created_at DESC LIMIT 1`;
+        if (!record) throw httpError(404, "This post is not published to that application.");
+
+        const { api, apiKey } = appApiForKey(app);
+        try {
+            await unpublishArticle({ url: app.url, apiKey, api, remoteId: record.remote_id });
+        } catch (error) {
+            throw httpError(502, error instanceof Error ? error.message : "The application could not be reached.");
+        }
+        await sql`UPDATE publish_records SET unpublished_at = ${nowIso()} WHERE id = ${record.id}`;
+        await refreshSyncPlatforms(userId, post.id);
+        await sql`UPDATE posts SET updated_at = ${nowIso()} WHERE id = ${post.id}`;
+        await logActivity(userId, "recycled", `Removed “${post.title}” from ${app.name}.`, post.id);
+        res.json({ ok: true, publish: await publishStatus(userId, post.id) });
     }),
 );
 

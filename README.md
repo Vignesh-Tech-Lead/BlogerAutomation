@@ -15,7 +15,7 @@ That is exactly how it works:
 1. You set a **recycle period in days** (1 – 365) in **Settings → API recycle period**.
 2. When a post is published, the server stamps it with
    `unpublish_at = published_at + recycle period`.
-3. A scheduler runs **on every dashboard load** and from a **scheduled `/api/cron/recycle` job** (every 60s in local dev, hourly via Vercel Cron in production). Any published post whose `unpublish_at` has passed is moved to **recycled** — it is removed from your platform automatically.
+3. A scheduler runs **on every dashboard load** and from a **scheduled `/api/cron/recycle` job** (every 60s in local dev, hourly via Vercel Cron in production). Any published post whose `unpublish_at` has passed is moved to **recycled**, and the article is taken down from every linked application that received it automatically (Forem: `PUT /api/articles/:id` with `published: false`).
 4. Recycled posts are never deleted. They stay in **My Blogs → Recycled**, where you can **restore** them to drafts and republish (which starts a brand new period).
 5. Changing the period **re-stamps every live post** immediately, so the new window applies to content that is already published. The settings screen previews the exact removal date for each live post before you save.
 6. The same window drives the **API recycle period**: every API key expires at the end of the period and is flagged for rotation before then.
@@ -36,7 +36,7 @@ That is exactly how it works:
 | **Settings → API recycle period** | Day slider + presets + numeric input, auto-recycle switch, grace period, **live schedule preview table** (removal date + days left for each live post), and instant re-stamping of live posts on save. |
 | **Settings → MCP servers** | Register HTTP/SSE/stdio servers with tools, enable/disable, ping, remove, plus a copy-ready MCP client snippet. |
 | **Settings → API keys** | Create with scopes, one-time secret reveal, rotate, revoke; each key shows its rotation window and days left, driven by the recycle period. API keys authenticate real requests (`x-api-key`). |
-| **Create blog** | A dedicated page (not a dialog) at `/blogs/new`: title, Plate rich-text editor with formatting toolbar, summary, category, tags and cover, plus *Save draft* / *Publish*. The editor stores Markdown, so published content stays plain text.
+| **Create blog** | A dedicated page (not a dialog) at `/blogs/new`: title, Plate rich-text editor with a two-row document toolbar (block style, font family and size, bold/italic/underline/strike/inline code/highlight; alignment, lists, quote, link, divider, code block, table), summary, category, tags, plus *Save draft* / *Publish*. The editor stores Markdown, so published content stays plain text. Every font family in the toolbar loads from Google Fonts on demand (`web/src/lib/fonts.ts`), so the chosen face is the face shown; tables render as real `<table>/<tbody>/<tr>/<th>/<td>` with hairline borders and a header row, and a row/column menu follows the caret.
 | **Extras** | Toasts (Sonner), skeleton loaders, empty states, responsive down to mobile, settings audit trail + activity log. |
 
 MUI components used: AppBar/Toolbar, Container, Paper/Card, Table family, Dialog, TextField (incl. `select` and multiline), Button/IconButton, Checkbox, Switch, Slider, Chip, Menu, Alert, Avatar, Tooltip, and `@mui/icons-material`. The theme lives in `web/src/theme/mui.ts` (flat surfaces, no elevation) and is applied by `web/src/theme/MuiProvider.tsx`.
@@ -162,6 +162,8 @@ GET/POST /auth/invites
 GET  /overview
 GET/POST /posts · GET/PUT/DELETE /posts/:id
 POST /posts/:id/publish · /recycle · /restore
+POST /posts/:id/publish/:appId                                (send this post to one application now)
+DELETE /posts/:id/publish/:appId                              (take it down from one application)
 GET  /library                                              (Forem application catalogue)
 GET/POST /linked-apps · PATCH/DELETE /linked-apps/:id
 POST /linked-apps/test                                     (prove a key before saving)
@@ -185,6 +187,20 @@ needs `accept: application/vnd.forem.api-v1+json`, the key is proven with
 `GET /api/users/me` and an article is published with `POST /api/articles`. A key is tested
 before it is stored, and the stored key is encrypted (AES-256-GCM,
 `APP_SECRET`-derived) because publishing has to replay it; only the masked hint is returned.
+
+### Publishing actually publishes
+
+`POST /posts/:id/publish` does not just flip `status`: it pushes the post to every linked
+application with **auto-publish** on, using the same Markdown body, and answers with a
+`publish` report — `synced` (applications that took it) and `failed` (the application and
+the reason). Each attempt is written to `publish_records` with the remote article id and
+URL, which is what the post detail (`GET /posts/:id` → `publish`) shows and what a later
+takedown uses. An application that refuses the post is reported, never silently counted as
+a success; `sync_platforms` is derived from the records, so it lists only live articles.
+Pushes made from **Send** in a post's details are recorded as `manual` and are left alone
+by the recycle sweep — a person asked for those.
+
+`supabase/migrations/20261129234500_publish_records.sql` creates `publish_records`.
 
 `supabase/migrations/20261129230000_publish_settings.sql` creates `publish_settings`, copies any existing policy from the legacy `api_settings` columns, then drops those columns from `api_settings`. It is idempotent; the API also applies it on boot when it owns the tables.
 

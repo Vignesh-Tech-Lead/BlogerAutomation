@@ -60,6 +60,36 @@ export type Post = {
     days_left: number | null;
 };
 
+/** One attempt to put a post on a linked application. */
+export type PublishAttempt = {
+    app_id: string;
+    app: string;
+    ok: boolean;
+    message: string;
+    url?: string;
+    remote_id?: string;
+};
+
+/** The answer to a publish: which applications took the post, and which refused. */
+export type PublishReport = {
+    results: PublishAttempt[];
+    synced: string[];
+    failed: { app: string; message: string }[];
+};
+
+/** Where a post currently lives, per application. */
+export type PublishRecord = {
+    app_id: string;
+    app_name: string;
+    remote_id: string | null;
+    remote_url: string | null;
+    sync_mode: "auto" | "manual";
+    ok: number;
+    message: string;
+    created_at: string;
+    unpublished_at: string | null;
+};
+
 /** How to talk to a linked application (Forem: versioned accept + `api-key`). */
 export type AppProtocol = {
     accept: string;
@@ -254,8 +284,19 @@ export const api = {
     },
     createPost: (body: Partial<Post>) => request<{ post: Post }>("/posts", { method: "POST", body: JSON.stringify(body) }),
     updatePost: (id: string, body: Partial<Post>) => request<{ post: Post }>(`/posts/${id}`, { method: "PUT", body: JSON.stringify(body) }),
-    publishPost: (id: string) => request<{ post: Post }>(`/posts/${id}/publish`, { method: "POST" }),
-    recyclePost: (id: string) => request<{ post: Post }>(`/posts/${id}/recycle`, { method: "POST" }),
+    /** Publish locally and push to every application set to receive posts. */
+    publishPost: (id: string) => request<{ post: Post; publish: PublishReport }>(`/posts/${id}/publish`, { method: "POST" }),
+    /** Send this post to one application now. */
+    sendToApplication: (postId: string, appId: string) =>
+        request<{ result: PublishAttempt; publish: PublishRecord[] }>(`/posts/${postId}/publish/${appId}`, { method: "POST" }),
+    /** Take this post down from one application. */
+    removeFromApplication: (postId: string, appId: string) =>
+        request<{ ok: boolean; publish: PublishRecord[] }>(`/posts/${postId}/publish/${appId}`, { method: "DELETE" }),
+    post: (id: string) => request<{ post: Post; publish: PublishRecord[] }>(`/posts/${id}`),
+    recyclePost: (id: string) => request<{ post: Post; publish: { results: { app: string; ok: boolean; message?: string }[] } }>(
+        `/posts/${id}/recycle`,
+        { method: "POST" },
+    ),
     restorePost: (id: string) => request<{ post: Post }>(`/posts/${id}/restore`, { method: "POST" }),
     deletePost: (id: string) => request<{ ok: true }>(`/posts/${id}`, { method: "DELETE" }),
 

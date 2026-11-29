@@ -9,6 +9,7 @@ import ArrowOutwardIcon from "@mui/icons-material/ArrowOutward";
 import MenuBookIcon from "@mui/icons-material/MenuBook";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import CheckIcon from "@mui/icons-material/Check";
+import ErrorOutlineIcon from "@mui/icons-material/ErrorOutlineOutlined";
 import HistoryIcon from "@mui/icons-material/History";
 import EditIcon from "@mui/icons-material/Edit";
 import VisibilityIcon from "@mui/icons-material/Visibility";
@@ -25,7 +26,7 @@ import { RichTextEditor } from "@/components/app/RichTextEditor";
 import { Card, CardHeader, EmptyState, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
 import { Meter } from "@/components/app/widgets";
 import { Modal } from "@/components/app/Modal";
-import { api, type Post } from "@/lib/api";
+import { api, type LinkedApp, type Post, type PublishRecord } from "@/lib/api";
 import { coverGradients, formatDate, formatDateTime, formatNumber, relativeTime } from "@/lib/format";
 import { cx } from "@/utils/cx";
 
@@ -34,6 +35,10 @@ export const MyBlogs = () => {
     const [tab, setTab] = useState<"all" | "published" | "draft" | "scheduled" | "recycled">("all");
     const [selected, setSelected] = useState<Post | null>(null);
     const [editing, setEditing] = useState<Post | null>(null);
+    // Where the open post actually lives: one row per application, plus the
+    // applications that could receive it.
+    const [records, setRecords] = useState<PublishRecord[]>([]);
+    const [apps, setApps] = useState<LinkedApp[]>([]);
     const [params] = useSearchParams();
     const navigate = useNavigate();
 
@@ -58,6 +63,41 @@ export const MyBlogs = () => {
         load();
     }, []);
 
+    const loadDestinations = (post: Post) => {
+        api.post(post.id)
+            .then(({ publish }) => setRecords(publish))
+            .catch(() => setRecords([]));
+    };
+
+    useEffect(() => {
+        if (!selected) return;
+        loadDestinations(selected);
+        if (!apps.length) {
+            api.linkedApps()
+                .then(({ apps: list }) => setApps(list))
+                .catch(() => setApps([]));
+        }
+    }, [selected]);
+
+    /** Send the open post to one application, or take it down again. */
+    const sendTo = async (app: LinkedApp, action: "send" | "remove") => {
+        if (!selected) return;
+        try {
+            if (action === "send") {
+                const { result } = await api.sendToApplication(selected.id, app.id);
+                if (result.ok) toast.success(`${app.name} accepted the post${result.url ? `: ${result.url}` : ""}.`);
+                else toast.error(`${app.name} refused the post: ${result.message}`);
+            } else {
+                await api.removeFromApplication(selected.id, app.id);
+                toast.success(`Removed from ${app.name}.`);
+            }
+            loadDestinations(selected);
+            load();
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "That did not work.");
+        }
+    };
+
     const filtered = useMemo(() => {
         const list = posts ?? [];
         return tab === "all" ? list : list.filter((post) => post.status === tab);
@@ -77,8 +117,16 @@ export const MyBlogs = () => {
     const act = async (action: "publish" | "recycle" | "restore" | "delete", post: Post) => {
         try {
             if (action === "publish") {
-                const { post: updated } = await api.publishPost(post.id);
-                toast.success(`Published. It will be recycled on ${formatDate(updated.unpublish_at)}.`);
+                const { post: updated, publish: report } = await api.publishPost(post.id);
+                const synced = report?.synced ?? [];
+                const failed = report?.failed ?? [];
+                if (synced.length) {
+                    toast.success(`Published to ${synced.join(", ")}. It will be recycled on ${formatDate(updated.unpublish_at)}.`);
+                } else if (failed.length) {
+                    toast.error(`No application accepted it: ${failed.map((row) => `${row.app} — ${row.message}`).join("; ")}`);
+                } else {
+                    toast.success(`Published. It will be recycled on ${formatDate(updated.unpublish_at)}.`);
+                }
             }
             if (action === "recycle") {
                 await api.recyclePost(post.id);
@@ -292,11 +340,62 @@ export const MyBlogs = () => {
                                 </div>
                             ))}
                         </div>
-                        {selected.sync_platforms.length ? (
-                            <div className="flex items-center gap-2 border-t border-[#e4e7ec] py-2 text-xs text-[#475467]">
-                                <CheckIcon className="size-4" /> {selected.sync_platforms.join(", ")}
-                            </div>
-                        ) : null}
+                        {/* Where the post is, application by application. A publish is only
+                            real once an application has answered, so the answer is shown. */}
+                        <div className="border-t border-[#e4e7ec] pt-2">
+                            <p className="text-xs font-semibold uppercase tracking-wide text-quaternary">Applications</p>
+                            {apps.length ? (
+                                <ul className="mt-1 divide-y divide-[#e4e7ec]">
+                                    {apps.map((app) => {
+                                        const record = records.find((row) => row.app_id === app.id);
+                                        const live = Boolean(record?.ok && !record.unpublished_at);
+                                        return (
+                                            <li key={app.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                                                <div className="min-w-0">
+                                                    <p className="text-sm font-medium text-[#1f2933]">{app.name}</p>
+                                                    <p className="text-xs text-[#667085]">
+                                                        {live
+                                                            ? record?.remote_url || "Published"
+                                                            : record && !record.ok
+                                                              ? record.message
+                                                              : app.auto_publish
+                                                                ? "Receives published posts automatically"
+                                                                : "Not published here yet"}
+                                                    </p>
+                                                </div>
+                                                <div className="flex items-center gap-1.5">
+                                                    {live ? <CheckIcon className="size-4 text-[#1f2933]" /> : null}
+                                                    {record && !record.ok ? <ErrorOutlineIcon className="size-4 text-[#b42318]" /> : null}
+                                                    {live && record?.remote_url ? (
+                                                        <a
+                                                            href={record.remote_url}
+                                                            target="_blank"
+                                                            rel="noreferrer"
+                                                            className="text-xs font-medium text-[#1f2933] underline underline-offset-2"
+                                                        >
+                                                            Open
+                                                        </a>
+                                                    ) : null}
+                                                    {live ? (
+                                                        <Button size="sm" color="secondary" onClick={() => sendTo(app, "remove")}>
+                                                            Remove
+                                                        </Button>
+                                                    ) : (
+                                                        <Button size="sm" color="secondary" onClick={() => sendTo(app, "send")}>
+                                                            <SendIcon className="size-4" data-icon /> Send
+                                                        </Button>
+                                                    )}
+                                                </div>
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            ) : (
+                                <p className="mt-1 text-xs text-[#667085]">
+                                    No application is linked yet. Add dev.to in Linked applications, then send the post.
+                                </p>
+                            )}
+                        </div>
                         <div>
                             <p className="text-xs font-semibold uppercase tracking-wide text-quaternary">Summary</p>
                             <p className="mt-1 text-sm text-secondary">{selected.excerpt || "No summary yet."}</p>

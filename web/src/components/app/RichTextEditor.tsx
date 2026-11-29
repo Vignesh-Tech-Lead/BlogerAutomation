@@ -5,6 +5,7 @@ import MenuItem from "@mui/material/MenuItem";
 import Popover from "@mui/material/Popover";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
+import Typography from "@mui/material/Typography";
 import CodeIcon from "@mui/icons-material/Code";
 import DataObjectIcon from "@mui/icons-material/DataObject";
 import FormatAlignCenterIcon from "@mui/icons-material/FormatAlignCenter";
@@ -30,13 +31,14 @@ import { LinkPlugin } from "@platejs/link/react";
 import { toggleList } from "@platejs/list";
 import { ListPlugin } from "@platejs/list/react";
 import { MarkdownPlugin, convertNodesDeserialize, convertNodesSerialize, remarkMdx } from "@platejs/markdown";
-import { insertTable } from "@platejs/table";
-import { TableCellHeaderPlugin, TableCellPlugin, TablePlugin, TableRowPlugin } from "@platejs/table/react";
+import { deleteColumn, deleteRow, deleteTable, insertTable, insertTableColumn, insertTableRow } from "@platejs/table";
+import { TableCellHeaderPlugin, TableCellPlugin, TablePlugin, TableProvider, TableRowPlugin, useTableElement } from "@platejs/table/react";
 import type { Value } from "platejs";
-import { Plate, PlateContent, useEditorRef, useEditorSelector, usePlateEditor } from "platejs/react";
-import { useImperativeHandle, useState, type ReactNode, type Ref } from "react";
+import { Plate, PlateContent, PlateElement, useEditorRef, useEditorSelector, useElement, usePlateEditor, useSelected } from "platejs/react";
+import { useEffect, useImperativeHandle, useState, type ReactNode, type Ref } from "react";
 import remarkGfm from "remark-gfm";
 
+import { FONTS, loadDefaultFonts, loadFont } from "@/lib/fonts";
 import { cx } from "@/utils/cx";
 
 /**
@@ -53,16 +55,6 @@ export type RichTextHandle = {
     /** Focus the writing surface (used after inserting from the toolbar). */
     focus: () => void;
 };
-
-const FONT_FAMILIES = [
-    { label: "Default", value: "" },
-    { label: "Georgia", value: "Georgia, 'Times New Roman', serif" },
-    { label: "Garamond", value: "Garamond, 'Times New Roman', serif" },
-    { label: "Helvetica", value: "Helvetica, Arial, sans-serif" },
-    { label: "Arial", value: "Arial, Helvetica, sans-serif" },
-    { label: "Verdana", value: "Verdana, Geneva, sans-serif" },
-    { label: "Courier", value: "'Courier New', Courier, monospace" },
-];
 
 const FONT_SIZES = ["", "12px", "14px", "16px", "18px", "20px", "24px", "28px", "32px", "40px"];
 
@@ -245,11 +237,17 @@ const Toolbar = () => {
                     size="small"
                     label="Font"
                     value={state.fontFamily}
-                    onChange={(event) => setMark("fontFamily", event.target.value)}
+                    onChange={(event) => {
+                        // Fetch the face as soon as it is chosen, so the menu and
+                        // the text agree instead of silently falling back.
+                        loadFont(FONTS.find((font) => font.value === event.target.value));
+                        setMark("fontFamily", event.target.value);
+                    }}
+                    slotProps={{ select: { onOpen: () => FONTS.forEach(loadFont) } }}
                     aria-label="Font"
-                    sx={{ ...selectSx, width: 132 }}
+                    sx={{ ...selectSx, width: 156 }}
                 >
-                    {FONT_FAMILIES.map((font) => (
+                    {FONTS.map((font) => (
                         <MenuItem key={font.label} value={font.value} sx={{ fontSize: 13, fontFamily: font.value || undefined }}>
                             {font.label}
                         </MenuItem>
@@ -364,6 +362,127 @@ const Toolbar = () => {
     );
 };
 
+
+/* ------------------------------------------------------------------ *
+ *  Tables
+ * ------------------------------------------------------------------ *
+ *  Plate ships the table model but no markup, so a table would otherwise render
+ *  as unstyled divs — no borders, no header row, nothing that looks like a
+ *  document table. These components render a real <table> with a <tbody>, bordered
+ *  cells and a header row, and a thin menu follows the caret for row/column edits.
+ * ------------------------------------------------------------------ */
+
+/**
+ * PlateElement whose attributes land on the element named by `as` (table, tr,
+ * td…). The bundled component only annotates a div, which is why a table used to
+ * render as a stack of divs with no borders.
+ */
+type TableTag = "table" | "tr" | "td" | "th";
+
+/** Props of PlateElement, with the HTML element it should render as. */
+type ElementAsProps = Omit<React.ComponentProps<typeof PlateElement>, "as"> & { as: TableTag };
+
+const PlateElementAs = (props: ElementAsProps) => {
+    const Element = PlateElement as unknown as (input: ElementAsProps) => React.ReactElement;
+    return <Element {...props} />;
+};
+
+const TableElement = (props: React.ComponentProps<typeof PlateElement>) => (
+    <TableProvider>
+        <TableRoot {...props} />
+    </TableProvider>
+);
+
+const TableRoot = (props: React.ComponentProps<typeof PlateElement>) => {
+    const { props: tableProps } = useTableElement();
+    const { children, ...elementProps } = props;
+    // Slate needs the table node to own its row nodes, but a document table needs the
+    // browser's own table body: wrap the rows so <tr> never sits directly under <table>.
+    const rows = Array.isArray(children) ? children : [children];
+    return (
+        <div className="my-5 w-full overflow-x-auto" {...tableProps}>
+            <PlateElementAs {...elementProps} as="table" className="w-full border-collapse text-[15px]">
+                <tbody>{rows}</tbody>
+            </PlateElementAs>
+        </div>
+    );
+};
+
+const TableRowElement = (props: React.ComponentProps<typeof PlateElement>) => <PlateElementAs {...props} as="tr" />;
+
+const TableCellElement = (props: React.ComponentProps<typeof PlateElement>) => {
+    const element = useElement() as { type?: string; align?: string; colSpan?: number; rowSpan?: number };
+    const selected = useSelected();
+    const isHeader = element.type === "th";
+    return (
+        <PlateElementAs
+            {...props}
+            as={isHeader ? "th" : "td"}
+            attributes={{
+                ...(props.attributes as Record<string, unknown>),
+                colSpan: element.colSpan ?? 1,
+                rowSpan: element.rowSpan ?? 1,
+                ...(element.align ? { style: { textAlign: element.align } } : {}),
+            } as never}
+            className={cx(
+                "border border-[#e4e7ec] px-3 py-2 align-top [&_p]:my-0",
+                isHeader ? "bg-[#f9fafb] font-semibold" : "",
+                selected ? "bg-[#eceff2]" : "",
+            )}
+        />
+    );
+};
+
+/** Row/column menu shown while the caret is inside a table. */
+const TableMenu = () => {
+    const editor = useEditorRef();
+    const inTable = useEditorSelector(
+        (editor) => Boolean(editor.api.above({ match: { type: editor.getType("table") } })),
+        [],
+    );
+    if (!inTable) return null;
+
+    const run = (action: () => void) => {
+        action();
+        editor.tf.focus();
+    };
+
+    return (
+        <Box
+            className="mt-1"
+            sx={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 0.5,
+                border: "1px solid #e4e7ec",
+                bgcolor: "#f9fafb",
+                px: 1,
+                py: 0.5,
+            }}
+        >
+            <Typography variant="caption" sx={{ color: "#667085", mr: 1 }}>
+                Table
+            </Typography>
+            <Button size="small" onClick={() => run(() => insertTableRow(editor))}>
+                Row below
+            </Button>
+            <Button size="small" onClick={() => run(() => deleteRow(editor))}>
+                Delete row
+            </Button>
+            <Button size="small" onClick={() => run(() => insertTableColumn(editor))}>
+                Column right
+            </Button>
+            <Button size="small" onClick={() => run(() => deleteColumn(editor))}>
+                Delete column
+            </Button>
+            <Button size="small" onClick={() => run(() => deleteTable(editor))}>
+                Delete table
+            </Button>
+        </Box>
+    );
+};
+
 /**
  * Alignment has no Markdown syntax, so an aligned paragraph is written as
  * `<p align="center">…</p>`: it stays readable Markdown, survives a reload and
@@ -424,10 +543,10 @@ const plugins = [
     TextAlignPlugin,
     FontFamilyPlugin,
     FontSizePlugin,
-    TablePlugin,
-    TableRowPlugin,
-    TableCellPlugin,
-    TableCellHeaderPlugin,
+    TablePlugin.configure({ render: { node: TableElement } }),
+    TableRowPlugin.configure({ render: { node: TableRowElement } }),
+    TableCellPlugin.configure({ render: { node: TableCellElement } }),
+    TableCellHeaderPlugin.configure({ render: { node: TableCellElement } }),
     markdown,
 ];
 
@@ -453,6 +572,10 @@ export const RichTextEditor = ({
         },
         [],
     );
+
+    useEffect(() => {
+        loadDefaultFonts();
+    }, []);
 
     useImperativeHandle(
         ref,
@@ -482,6 +605,7 @@ export const RichTextEditor = ({
                         "data-[placeholder]:before:text-[#98a2b3]",
                     )}
                 />
+                {readOnly ? null : <TableMenu />}
             </div>
         </Plate>
     );

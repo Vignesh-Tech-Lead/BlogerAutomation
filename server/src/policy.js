@@ -1,4 +1,5 @@
 import { sql, nowIso } from "./db.js";
+import { appApiForKey, unpublishArticle } from "./forem.js";
 import { addDays } from "./security.js";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -114,6 +115,35 @@ export async function restampUnpublishDates(userId, recyclePeriodDays) {
  * (status = recycled). A workspace with auto-recycle switched off keeps them,
  * but the sweep still reports what is overdue.
  */
+/**
+ * Remove a post's automatically published articles from the applications that
+ * hold them. Manual pushes are left alone: a person asked for those.
+ */
+async function removeRemoteArticles(userId, postId) {
+    const records = await sql`
+        SELECT p.id, p.app_name, p.remote_id, a.url, a.api, a.api_key_encrypted
+        FROM publish_records p
+        JOIN linked_applications a ON a.id = p.app_id AND a.user_id = p.user_id
+        WHERE p.user_id = ${userId} AND p.post_id = ${postId}
+          AND p.ok = 1 AND p.sync_mode = 'auto' AND p.unpublished_at IS NULL`;
+    const results = [];
+    for (const record of records) {
+        const { api, apiKey } = appApiForKey(record);
+        try {
+            await unpublishArticle({ url: record.url, apiKey, api, remoteId: record.remote_id });
+            await sql`UPDATE publish_records SET unpublished_at = ${nowIso()} WHERE id = ${record.id}`;
+            results.push({ app: record.app_name, ok: true });
+        } catch (error) {
+            results.push({
+                app: record.app_name,
+                ok: false,
+                message: error instanceof Error ? error.message : "Could not remove the article.",
+            });
+        }
+    }
+    return results;
+}
+
 export async function runRecycleSweep(userId) {
     const settings = await getPublishSettings(userId);
     const now = Date.now();
@@ -127,18 +157,30 @@ export async function runRecycleSweep(userId) {
     for (const post of live) {
         const due = new Date(post.unpublish_at).getTime();
         if (settings.auto_recycle_enabled && now >= due) {
+            // The article is live on the applications, so it has to come down there
+            // as well — otherwise "recycled" would only be a local label.
+            const remote = await removeRemoteArticles(userId, post.id);
             await sql`
                 UPDATE posts
                 SET status = 'recycled', recycled_at = ${nowIsoValue}, sync_platforms = ''
                 WHERE id = ${post.id}`;
+            const stillLive = remote.filter((result) => !result.ok);
             await logActivity(
                 userId,
-                "recycled",
-                `"${post.title}" reached its ${settings.recycle_period_days}-day recycle period and was removed from the published application.`,
+                stillLive.length ? "attention" : "recycled",
+                `"${post.title}" reached its ${settings.recycle_period_days}-day recycle period and was removed` +
+                    (remote.filter((r) => r.ok).length ? ` from ${remote.filter((r) => r.ok).map((r) => r.app).join(", ")}` : "") +
+                    (stillLive.length ? `; could not remove it from ${stillLive.map((r) => r.app).join(", ")}` : "") +
+                    ".",
                 post.id,
                 nowIsoValue,
             );
-            recycled.push({ id: post.id, title: post.title });
+            recycled.push({
+                id: post.id,
+                title: post.title,
+                removed_from: remote.filter((result) => result.ok).map((result) => result.app),
+                failed: stillLive,
+            });
         }
     }
 
