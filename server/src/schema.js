@@ -1,11 +1,6 @@
 import { connectAsOwner, sql } from "./db.js";
 
 /**
- * Runs a statement that only succeeds for the table owner. Supabase's SQL editor
- * creates tables as `postgres`, so the API role may legitimately not own them —
- * a missing patch-up column must not take the whole workspace down.
- */
-/**
  * Runs DDL that only the table owner may execute. When this role is not the
  * owner, the statement is retried on a connection opened as the project's
  * privileged Postgres user (`postgres`), which owns every workspace table — so
@@ -88,14 +83,42 @@ export async function ensureSchema() {
         )`);
     await optional(`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS supabase_token TEXT`);
 
+    // Where and when a post is recycled is a publishing rule, kept apart from the
+    // API settings: the period belongs to the published application, not to keys.
     await optional(`
-        CREATE TABLE IF NOT EXISTS api_settings (
+        CREATE TABLE IF NOT EXISTS publish_settings (
             user_id               INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
             recycle_period_days   INTEGER NOT NULL DEFAULT 30,
             auto_recycle_enabled  INTEGER NOT NULL DEFAULT 1,
             grace_period_days     INTEGER NOT NULL DEFAULT 3,
             updated_at            TIMESTAMPTZ NOT NULL DEFAULT now()
         )`);
+
+    // Carry any existing policy over from the legacy table, then keep only the
+    // API-specific columns there. The copy is skipped once the legacy columns are
+    // gone, so a second boot on an already-migrated database is a no-op.
+    const legacyRows = await sql`
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'api_settings'
+          AND column_name = 'recycle_period_days'`;
+    if (legacyRows.length) {
+        await optional(`
+            INSERT INTO publish_settings (user_id, recycle_period_days, auto_recycle_enabled, grace_period_days, updated_at)
+            SELECT user_id, recycle_period_days, auto_recycle_enabled, grace_period_days, updated_at
+            FROM api_settings
+            ON CONFLICT (user_id) DO NOTHING`);
+    }
+
+    await optional(`
+        CREATE TABLE IF NOT EXISTS api_settings (
+            user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`);
+    await optional(`ALTER TABLE api_settings DROP COLUMN IF EXISTS recycle_period_days`);
+    await optional(`ALTER TABLE api_settings DROP COLUMN IF EXISTS auto_recycle_enabled`);
+    await optional(`ALTER TABLE api_settings DROP COLUMN IF EXISTS grace_period_days`);
 
     await optional(`
         CREATE TABLE IF NOT EXISTS api_keys (
@@ -217,6 +240,7 @@ export async function ensureSchema() {
         "users",
         "sessions",
         "invites",
+        "publish_settings",
         "api_settings",
         "api_keys",
         "mcp_servers",

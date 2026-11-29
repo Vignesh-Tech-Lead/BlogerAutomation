@@ -56,7 +56,7 @@ export async function linkWorkspace(authUser) {
         RETURNING *`;
 
     await sql`
-        INSERT INTO api_settings (user_id, recycle_period_days, auto_recycle_enabled, grace_period_days, updated_at)
+        INSERT INTO publish_settings (user_id, recycle_period_days, auto_recycle_enabled, grace_period_days, updated_at)
         VALUES (${user.id}, ${DEFAULT_API_SETTINGS.recycle_period_days}, ${DEFAULT_API_SETTINGS.auto_recycle_enabled},
                 ${DEFAULT_API_SETTINGS.grace_period_days}, ${now})
         ON CONFLICT (user_id) DO NOTHING`;

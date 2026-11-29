@@ -56,8 +56,9 @@ export const AppShell = () => {
         navigate(`/blogs?search=${encodeURIComponent(search.trim())}`);
     };
 
+    // One flat page surface: no tint changes between the shell and its content.
     return (
-        <Box sx={{ minHeight: "100dvh", display: "flex", flexDirection: "column", bgcolor: "background.default" }}>
+        <Box sx={{ minHeight: "100dvh", display: "flex", flexDirection: "column", bgcolor: "#f4f5f7" }}>
             {/* ---- Header: wordmark + actions only ---- */}
             <AppBar position="sticky" sx={{ bgcolor: "background.paper", color: "text.primary" }}>
                 <Container maxWidth="xl" disableGutters>
@@ -105,7 +106,7 @@ export const AppShell = () => {
                                 onClick={(event) => setMenuAnchor(event.currentTarget)}
                                 size="small"
                                 aria-label="Account menu"
-                                sx={{ gap: 0.5, borderRadius: 2, border: "1px solid", borderColor: "divider", px: 0.5, pr: 1 }}
+                                sx={{ gap: 0.5, borderRadius: 0, px: 0.5, pr: 1 }}
                             >
                                 <Avatar sx={{ width: 30, height: 30, bgcolor: "primary.main", fontSize: 13, fontWeight: 600 }}>
                                     {initialsOf(user?.name || "BF")}

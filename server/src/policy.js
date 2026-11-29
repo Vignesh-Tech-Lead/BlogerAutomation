@@ -4,8 +4,12 @@ import { addDays } from "./security.js";
 const DAY = 24 * 60 * 60 * 1000;
 
 /* ------------------------------------------------------------------ *
- *  Recycle policy (core of the product)
+ *  Recycle policy (applies to published applications only)
  * ------------------------------------------------------------------ *
+ *  The period is a publishing rule, not an API rule: it governs how long a
+ *  post stays live on an application it was published to. API keys keep a
+ *  fixed rotation window of their own (API_KEY_ROTATION_DAYS).
+ *
  *  The user chooses a recycle period in days (1 – 365). The day a post is
  *  published we stamp  unpublish_at = published_at + recycle period.
  *  On that day the scheduler moves the post from "published" to "recycled":
@@ -13,15 +17,48 @@ const DAY = 24 * 60 * 60 * 1000;
  *  restored, edited or republished (which starts a brand new period).
  * ------------------------------------------------------------------ */
 
+/** Rotation window for API keys — deliberately independent of the recycle period. */
+export const API_KEY_ROTATION_DAYS = 30;
+
+/** Defaults for the publishing policy (kept under the historical name). */
 export const DEFAULT_API_SETTINGS = {
     recycle_period_days: 30,
     auto_recycle_enabled: 1,
     grace_period_days: 3,
 };
 
+/**
+ * The publishing policy: when a published post is recycled from its application.
+ * Read from `publish_settings`, never from the API settings table.
+ */
+export async function getPublishSettings(userId) {
+    const rows = await sql`SELECT * FROM publish_settings WHERE user_id = ${userId} LIMIT 1`;
+    if (rows.length) return rows[0];
+    const legacy = await sql`SELECT recycle_period_days, auto_recycle_enabled, grace_period_days FROM api_settings WHERE user_id = ${userId} LIMIT 1`;
+    return { ...DEFAULT_API_SETTINGS, ...(legacy[0] ?? {}), updated_at: nowIso() };
+}
+
+export async function savePublishSettings(userId, settings) {
+    const now = nowIso();
+    await sql`
+        INSERT INTO publish_settings (user_id, recycle_period_days, auto_recycle_enabled, grace_period_days, updated_at)
+        VALUES (${userId}, ${settings.recycle_period_days}, ${settings.auto_recycle_enabled}, ${settings.grace_period_days}, ${now})
+        ON CONFLICT (user_id) DO UPDATE SET
+            recycle_period_days  = EXCLUDED.recycle_period_days,
+            auto_recycle_enabled = EXCLUDED.auto_recycle_enabled,
+            grace_period_days    = EXCLUDED.grace_period_days,
+            updated_at           = EXCLUDED.updated_at`;
+    return { ...settings, user_id: userId, updated_at: now };
+}
+
+/** API-side view: the key rotation window only. */
 export async function getApiSettings(userId) {
     const rows = await sql`SELECT * FROM api_settings WHERE user_id = ${userId} LIMIT 1`;
-    return rows.length ? rows[0] : { ...DEFAULT_API_SETTINGS, updated_at: nowIso() };
+    return {
+        user_id: userId,
+        rotation_days: API_KEY_ROTATION_DAYS,
+        updated_at: rows[0]?.updated_at ?? nowIso(),
+    };
 }
 
 export function normalizeApiSettings(input) {
@@ -77,7 +114,7 @@ export async function restampUnpublishDates(userId, recyclePeriodDays) {
  * but the sweep still reports what is overdue.
  */
 export async function runRecycleSweep(userId) {
-    const settings = await getApiSettings(userId);
+    const settings = await getPublishSettings(userId);
     const now = Date.now();
     const nowIsoValue = nowIso();
     const recycled = [];
@@ -96,7 +133,7 @@ export async function runRecycleSweep(userId) {
             await logActivity(
                 userId,
                 "recycled",
-                `"${post.title}" reached its ${settings.recycle_period_days}-day recycle period and was removed from your platform.`,
+                `"${post.title}" reached its ${settings.recycle_period_days}-day recycle period and was removed from the published application.`,
                 post.id,
                 nowIsoValue,
             );
@@ -116,7 +153,7 @@ export async function runRecycleSweep(userId) {
 
 /** Re-adds any published post whose recycle date was never stamped. */
 export async function backfillRecycleDates(userId) {
-    const settings = await getApiSettings(userId);
+    const settings = await getPublishSettings(userId);
     const rows = await sql`
         SELECT id, published_at FROM posts
         WHERE user_id = ${userId} AND status = 'published'
@@ -137,7 +174,7 @@ export function annotateKey(key, settings) {
     let state = "active";
     if (key.revoked_at) state = "revoked";
     else if (daysLeft <= 0) state = "expired";
-    else if (daysLeft <= Math.max(1, Math.round(settings.recycle_period_days * 0.2))) state = "rotating";
+    else if (daysLeft <= Math.max(1, Math.round(API_KEY_ROTATION_DAYS * 0.2))) state = "rotating";
     return { ...key, secret_hash: undefined, days_left: daysLeft, state };
 }
 

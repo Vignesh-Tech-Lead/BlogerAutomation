@@ -28,7 +28,7 @@ export const theme = createTheme({
         warning: { main: "#7f1d1d" },
         success: { main: "#1f2933" },
         info: { main: "#1f2933" },
-        background: { default: "#f9fafb", paper: "#ffffff" },
+        background: { default: "#f4f5f7", paper: "#ffffff" },
         text: { primary: "#101828", secondary: "#475467", disabled: "#98a2b3" },
         divider: "#e4e7ec",
     },
@@ -46,13 +46,13 @@ export const theme = createTheme({
     components: {
         MuiCssBaseline: {
             styleOverrides: {
-                body: { backgroundColor: "#f9fafb" },
+                body: { backgroundColor: "#f4f5f7" },
             },
         },
         MuiButton: {
             defaultProps: { disableElevation: true, disableRipple: false },
             styleOverrides: {
-                root: { boxShadow: "none", borderRadius: 8 },
+                root: { boxShadow: "none", borderRadius: 0 },
                 sizeSmall: { minHeight: 34 },
                 sizeMedium: { minHeight: 40 },
                 sizeLarge: { minHeight: 44 },
@@ -60,7 +60,7 @@ export const theme = createTheme({
         },
         MuiPaper: {
             defaultProps: { elevation: 0 },
-            styleOverrides: { root: { backgroundImage: "none" } },
+            styleOverrides: { root: { backgroundImage: "none", borderRadius: 0, boxShadow: "none" } },
         },
         MuiCard: {
             defaultProps: { elevation: 0, variant: "outlined" },
@@ -75,10 +75,10 @@ export const theme = createTheme({
             },
         },
         MuiTextField: { defaultProps: { size: "small", fullWidth: true } },
-        MuiOutlinedInput: { styleOverrides: { root: { backgroundColor: "#ffffff" } } },
+        MuiOutlinedInput: { styleOverrides: { root: { backgroundColor: "#ffffff", borderRadius: 0 } } },
         MuiDialog: { styleOverrides: { paper: { border: "1px solid #e4e7ec", backgroundImage: "none" } } },
         MuiTableCell: { styleOverrides: { root: { borderColor: "#e4e7ec" }, head: { fontWeight: 600, color: "#475467" } } },
-        MuiChip: { styleOverrides: { root: { borderRadius: 6, fontWeight: 500 } } },
+        MuiChip: { styleOverrides: { root: { borderRadius: 0, fontWeight: 500 } } },
         MuiTooltip: { defaultProps: { arrow: true } },
         MuiTab: { styleOverrides: { root: { textTransform: "none", fontWeight: 600, minHeight: 42 } } },
     },

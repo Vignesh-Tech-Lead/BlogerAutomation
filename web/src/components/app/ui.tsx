@@ -1,14 +1,26 @@
 import CardBase from "@mui/material/Card";
+import type { SxProps, Theme } from "@mui/material/styles";
 import Chip from "@mui/material/Chip";
 import Typography from "@mui/material/Typography";
 import { type ReactNode } from "react";
 import { cx } from "@/utils/cx";
 
-/** Surface used everywhere in the app: an outlined MUI card with no shadow. */
-export const Card = ({ className, children }: { className?: string; children: ReactNode }) => (
-    <CardBase variant="outlined" className={className}>
+/**
+ * The one surface in the app.
+ *
+ * Flat means flat: no border, no shadow, no radius — a light panel separated
+ * from the page by a hairline rule. Every screen uses this single shape, so the
+ * UI stops looking like a patchwork of differently-styled boxes.
+ */
+export const Card = ({ className, sx, children }: { className?: string; sx?: SxProps<Theme>; children: ReactNode }) => (
+    <CardBase variant="outlined" elevation={0} className={cx("block-surface", className)} sx={sx}>
         {children}
     </CardBase>
+);
+
+/** A group of cards, separated by hairlines instead of gaps. */
+export const CardGroup = ({ className, children }: { className?: string; children: ReactNode }) => (
+    <div className={cx("block-group", className)}>{children}</div>
 );
 
 export const CardHeader = ({
@@ -22,7 +34,7 @@ export const CardHeader = ({
     action?: ReactNode;
     className?: string;
 }) => (
-    <div className={cx("flex items-start justify-between gap-4 border-b border-[#e4e7ec] px-5 py-4", className)}>
+    <div className={cx("flex items-start justify-between gap-4 border-b border-[#e4e7ec] px-5 py-3.5", className)}>
         <div className="min-w-0">
             <Typography variant="subtitle1" sx={{ fontWeight: 600 }} component="h3">
                 {title}
@@ -40,7 +52,7 @@ export const CardHeader = ({
 export const SectionHeading = ({ title, subtitle, action }: { title: string; subtitle?: string; action?: ReactNode }) => (
     <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-            <h2 className="text-xl font-semibold tracking-[-0.01em] text-primary">{title}</h2>
+            <h2 className="text-sm font-semibold uppercase tracking-[0.08em] text-[#667085]">{title}</h2>
             {subtitle ? <p className="mt-1 text-sm text-tertiary">{subtitle}</p> : null}
         </div>
         {action}
@@ -69,7 +81,7 @@ export const EmptyState = ({
 );
 
 export const Skeleton = ({ className }: { className?: string }) => (
-    <div className={cx("animate-pulse rounded-lg bg-tertiary", className)} />
+    <div className={cx("animate-pulse bg-[#e4e7ec]", className)} />
 );
 
 export const PageHeader = ({

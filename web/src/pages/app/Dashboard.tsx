@@ -43,7 +43,7 @@ import {
 } from "recharts";
 
 import { Button } from "@/components/base/buttons/button";
-import { Card, CardHeader, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
+import { Card, CardGroup, CardHeader, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
 import { Meter, StatCard, MiniStat, tones } from "@/components/app/widgets";
 import { api, type Overview } from "@/lib/api";
 import { coverGradients, formatDate, formatNumber, relativeTime, useGreeting } from "@/lib/format";
@@ -114,15 +114,15 @@ export const Dashboard = () => {
         return (
             <div className="space-y-5">
                 <Skeleton className="h-9 w-72" />
-                <Skeleton className="h-40 w-full rounded-2xl" />
+                <Skeleton className="h-40 w-full" />
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                     {[0, 1, 2, 3].map((key) => (
-                        <Skeleton key={key} className="h-32 rounded-2xl" />
+                        <Skeleton key={key} className="h-32" />
                     ))}
                 </div>
                 <div className="grid gap-4 lg:grid-cols-3">
-                    <Skeleton className="h-80 rounded-2xl lg:col-span-2" />
-                    <Skeleton className="h-80 rounded-2xl" />
+                    <Skeleton className="h-80 lg:col-span-2" />
+                    <Skeleton className="h-80" />
                 </div>
             </div>
         );
@@ -139,7 +139,7 @@ export const Dashboard = () => {
                 title={greeting}
                 actions={
                     <>
-                        <Button color="secondary" size="sm" onClick={() => navigate("/settings?tab=recycle")}>
+                        <Button color="secondary" size="sm" onClick={() => navigate("/settings?tab=publishing")}>
                             <SettingsIcon className="size-4" data-icon /> Recycle period
                         </Button>
                         <Button color="primary" size="sm" onClick={() => navigate("/blogs/new")}>
@@ -149,59 +149,42 @@ export const Dashboard = () => {
                 }
             />
 
-            {/* ---------------- Hero ---------------- */}
-            <div className="rounded-lg border border-secondary bg-primary p-5">
-                <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
-                    <div>
-                        <p className="text-xs font-semibold uppercase tracking-[0.1em] text-quaternary">Recycle period</p>
-                        <h2 className="mt-1.5 text-lg font-semibold text-primary">
-                            {period} days
-                            {nextDue ? ` · next removal ${formatDate(nextDue.unpublish_at)}` : ""}
-                        </h2>
-                        <p className="mt-1 text-sm text-tertiary">
-                            {nextDue ? `“${nextDue.title}” · ${nextDue.days_left} day(s) left` : "Nothing scheduled for removal"}
+            {/* ---------------- Policy strip ---------------- */}
+            <Card>
+                <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                        <p className="text-sm font-semibold uppercase tracking-[0.08em] text-[#667085]">Recycle period</p>
+                        <p className="text-lg font-semibold text-[#1f2933]">{period} days</p>
+                        <p className="text-sm text-[#667085]">
+                            {nextDue ? `${nextDue.title} · ${nextDue.days_left}d left · ${formatDate(nextDue.unpublish_at)}` : "Nothing scheduled"}
                         </p>
-                        <div className="mt-4 flex flex-wrap items-center gap-2">
-                            <Button color="secondary" size="sm" onClick={() => navigate("/settings?tab=recycle")}>
-                                <HistoryIcon className="size-4" data-icon /> Change period
-                            </Button>
-                            <Button color="secondary" size="sm" onClick={() => navigate("/my-blogs?status=recycled")}>
-                                Recycled ({stats.recycled}) <ArrowForwardIcon className="size-4" data-icon />
-                            </Button>
-                        </div>
                     </div>
-
-                    <div className="rounded-lg border border-secondary bg-secondary_alt p-4">
-                        <p className="text-xs font-semibold uppercase tracking-[0.1em] text-quaternary">Pipeline</p>
-                        <div className="mt-3 space-y-3">
-                            {[
-                                { label: "Live", value: stats.published, tone: "bg-[#6ce9a6]" },
-                                { label: "Scheduled", value: stats.scheduled, tone: "bg-[#84caff]" },
-                                { label: "Drafts", value: stats.drafts, tone: "bg-white/60" },
-                                { label: "Recycled this cycle", value: stats.recycled, tone: "bg-[#fdb022]" },
-                            ].map((row) => (
-                                <div key={row.label}>
-                                    <div className="flex items-center justify-between text-xs text-white/70">
-                                        <span className="inline-flex items-center gap-2">
-                                            <span className={cx("size-1.5 rounded-full", row.tone)} /> {row.label}
-                                        </span>
-                                        <span className="font-semibold text-white">{row.value}</span>
-                                    </div>
-                                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/15">
-                                        <div
-                                            className={cx("h-full rounded-full", row.tone)}
-                                            style={{ width: `${stats.posts ? Math.max(4, (row.value / stats.posts) * 100) : 0}%` }}
-                                        />
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Button color="secondary" size="sm" onClick={() => navigate("/settings?tab=publishing")}>
+                            Change period
+                        </Button>
+                        <Button color="secondary" size="sm" onClick={() => navigate("/my-blogs?status=recycled")}>
+                            Recycled ({stats.recycled})
+                        </Button>
                     </div>
                 </div>
-            </div>
+                <div className="grid gap-x-6 gap-y-2 border-t border-[#e4e7ec] px-5 py-3 sm:grid-cols-2 lg:grid-cols-4">
+                    {[
+                        { label: "Live", value: stats.published },
+                        { label: "Scheduled", value: stats.scheduled },
+                        { label: "Drafts", value: stats.drafts },
+                        { label: "Recycled", value: stats.recycled },
+                    ].map((row) => (
+                        <div key={row.label} className="flex items-baseline justify-between gap-2">
+                            <span className="text-xs font-medium text-[#667085]">{row.label}</span>
+                            <span className="text-sm font-semibold text-[#1f2933]">{row.value}</span>
+                        </div>
+                    ))}
+                </div>
+            </Card>
 
             {/* ---------------- Stats ---------------- */}
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <CardGroup className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
                 <StatCard
                     label="Published posts"
                     value={stats.published}
@@ -234,23 +217,23 @@ export const Dashboard = () => {
                     hint={`${stats.activeKeys} active API key(s)`}
                     trend={{ value: stats.needsAttention ? `${stats.needsAttention} need attention` : "All healthy", positive: !stats.needsAttention }}
                 />
-            </div>
+            </CardGroup>
 
             {/* ---------------- Charts ---------------- */}
-            <div className="grid gap-4 lg:grid-cols-3">
+            <CardGroup className="grid grid-cols-1 lg:grid-cols-3">
                 <Card className="lg:col-span-2">
                     <CardHeader
                         title="Publishing vs recycling"
                         action={
-                            <div className="flex rounded-lg border border-secondary p-0.5">
+                            <div className="flex items-center gap-1">
                                 {[7, 14].map((value) => (
                                     <button
                                         key={value}
                                         type="button"
                                         onClick={() => setRange(value as 7 | 14)}
                                         className={cx(
-                                            "rounded-md px-2.5 py-1 text-xs font-semibold transition",
-                                            range === value ? "bg-primary text-primary shadow-xs" : "text-tertiary hover:text-secondary",
+                                            "px-2 py-1 text-xs font-semibold transition",
+                                            range === value ? "text-[#1f2933] underline underline-offset-4" : "text-[#98a2b3] hover:text-[#475467]",
                                         )}
                                     >
                                         {value}d
@@ -330,15 +313,15 @@ export const Dashboard = () => {
                         </div>
                     </div>
                 </Card>
-            </div>
+            </CardGroup>
 
             {/* ---------------- Recycle countdown + activity ---------------- */}
-            <div className="grid gap-4 lg:grid-cols-3">
+            <CardGroup className="grid grid-cols-1 lg:grid-cols-3">
                 <Card className="lg:col-span-2">
                     <CardHeader
                         title="Recycle countdown"
                         action={
-                            <Button color="secondary" size="xs" onClick={() => navigate("/settings?tab=recycle")}>
+                            <Button color="secondary" size="xs" onClick={() => navigate("/settings?tab=publishing")}>
                                 Policy
                             </Button>
                         }
@@ -408,10 +391,10 @@ export const Dashboard = () => {
                         })}
                     </ul>
                 </Card>
-            </div>
+            </CardGroup>
 
             {/* ---------------- Recent posts + configuration snapshot ---------------- */}
-            <div className="grid gap-4 lg:grid-cols-3">
+            <CardGroup className="grid grid-cols-1 lg:grid-cols-3">
                 <Card className="lg:col-span-2">
                     <CardHeader
                         title="Recent posts"
@@ -477,8 +460,8 @@ export const Dashboard = () => {
                         <div className="space-y-3 p-4">
                             <button
                                 type="button"
-                                onClick={() => navigate("/settings?tab=recycle")}
-                                className="flex w-full items-center gap-3 rounded-xl border border-secondary p-3 text-left transition hover:border-brand-200 hover:bg-brand-primary_alt/40"
+                                onClick={() => navigate("/settings?tab=publishing")}
+                                className="flex w-full items-center gap-3 border-t border-[#e4e7ec] py-2.5 text-left transition hover:bg-[#f9fafb]"
                             >
                                 <span className={cx("flex size-9 items-center justify-center rounded-lg", tones.orange.icon)}>
                                     <RefreshIcon className="size-4.5" />
@@ -492,7 +475,7 @@ export const Dashboard = () => {
                             <button
                                 type="button"
                                 onClick={() => navigate("/settings?tab=account")}
-                                className="flex w-full items-center gap-3 rounded-xl border border-secondary p-3 text-left transition hover:border-brand-200 hover:bg-brand-primary_alt/40"
+                                className="flex w-full items-center gap-3 border-t border-[#e4e7ec] py-2.5 text-left transition hover:bg-[#f9fafb]"
                             >
                                 <span className={cx("flex size-9 items-center justify-center rounded-lg", tones.brand.icon)}>
                                     <PersonIcon className="size-4.5" />
@@ -506,7 +489,7 @@ export const Dashboard = () => {
                             <button
                                 type="button"
                                 onClick={() => navigate("/settings?tab=mcp")}
-                                className="flex w-full items-center gap-3 rounded-xl border border-secondary p-3 text-left transition hover:border-brand-200 hover:bg-brand-primary_alt/40"
+                                className="flex w-full items-center gap-3 border-t border-[#e4e7ec] py-2.5 text-left transition hover:bg-[#f9fafb]"
                             >
                                 <span className={cx("flex size-9 items-center justify-center rounded-lg", tones.teal.icon)}>
                                     <DnsIcon className="size-4.5" />
@@ -520,7 +503,7 @@ export const Dashboard = () => {
                             <button
                                 type="button"
                                 onClick={() => navigate("/settings?tab=api")}
-                                className="flex w-full items-center gap-3 rounded-xl border border-secondary p-3 text-left transition hover:border-brand-200 hover:bg-brand-primary_alt/40"
+                                className="flex w-full items-center gap-3 border-t border-[#e4e7ec] py-2.5 text-left transition hover:bg-[#f9fafb]"
                             >
                                 <span className={cx("flex size-9 items-center justify-center rounded-lg", tones.blue.icon)}>
                                     <VpnKeyIcon className="size-4.5" />
@@ -566,12 +549,7 @@ export const Dashboard = () => {
                         </div>
                     </Card>
                 </div>
-            </div>
-
-            <p className="flex items-center justify-center gap-1.5 pb-2 text-xs text-quaternary">
-                <MoreVertIcon className="size-3.5 rotate-90" />
-                Data refreshes on every visit · recycle sweep runs server-side every 60 seconds
-            </p>
+            </CardGroup>
 
         </div>
     );

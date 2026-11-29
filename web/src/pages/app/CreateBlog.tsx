@@ -1,7 +1,6 @@
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import MenuItem from "@mui/material/MenuItem";
-import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
@@ -12,7 +11,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { RichTextEditor, type RichTextHandle } from "@/components/app/RichTextEditor";
-import { PageHeader } from "@/components/app/ui";
+import { Card, PageHeader } from "@/components/app/ui";
 import { api } from "@/lib/api";
 import { coverGradients, coverKeys } from "@/lib/format";
 import { cx } from "@/utils/cx";
@@ -93,7 +92,7 @@ export const CreateBlog = () => {
 
             <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", lg: "minmax(0, 1fr) 320px" }, alignItems: "start" }}>
                 {/* ---- Editor ---- */}
-                <Paper variant="outlined" sx={{ overflow: "hidden" }}>
+                <Card>
                     <Box sx={{ px: 3, pt: 2.5, pb: 1.5, borderBottom: "1px solid", borderColor: "divider" }}>
                         <TextField
                             id="blog-title"
@@ -109,11 +108,11 @@ export const CreateBlog = () => {
                     <Box sx={{ px: 4, py: 3 }}>
                         <RichTextEditor ref={editorRef} value={content} onChange={setContent} placeholder="Write the post…" />
                     </Box>
-                </Paper>
+                </Card>
 
                 {/* ---- Metadata ---- */}
                 <Stack spacing={2}>
-                    <Paper variant="outlined" sx={{ p: 2.5 }}>
+                    <Card sx={{ p: 2.5 }}>
                         <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1.5 }}>
                             Details
                         </Typography>
@@ -135,9 +134,9 @@ export const CreateBlog = () => {
                                 helperText={undefined}
                             />
                         </Stack>
-                    </Paper>
+                    </Card>
 
-                    <Paper variant="outlined" sx={{ p: 2.5 }}>
+                    <Card sx={{ p: 2.5 }}>
                         <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1.5 }}>
                             Cover
                         </Typography>
@@ -156,7 +155,7 @@ export const CreateBlog = () => {
                                 />
                             ))}
                         </div>
-                    </Paper>
+                    </Card>
                 </Stack>
             </Box>
         </Stack>

@@ -13,12 +13,27 @@ export type Invite = {
     invited_at: string;
 };
 
-export type ApiSettings = {
+/** Publishing policy: how long a post stays live on the application it went to. */
+export type PublishSettings = {
     user_id?: number;
     recycle_period_days: number;
     auto_recycle_enabled: number;
     grace_period_days: number;
     updated_at?: string;
+};
+
+/** API-side settings. Deliberately has no recycle period. */
+export type ApiSettings = {
+    user_id?: number;
+    rotation_days: number;
+    updated_at?: string;
+};
+
+/** The workspace's public base URL (its Vercel deployment). */
+export type ApiEndpoint = {
+    baseUrl: string;
+    mcpUrl: string;
+    source: "configured" | "request";
 };
 
 export type PostStatus = "draft" | "scheduled" | "published" | "recycled";
@@ -92,7 +107,7 @@ export type ActivityItem = {
 
 export type Overview = {
     user: User;
-    settings: ApiSettings;
+    settings: PublishSettings;
     stats: {
         posts: number;
         views: number;
@@ -219,15 +234,17 @@ export const api = {
     invites: () => request<{ invites: Invite[]; enabled: boolean }>("/auth/invites"),
     sendInvite: (email: string) => request<{ invite: Invite }>("/auth/invites", { method: "POST", body: JSON.stringify({ email }) }),
 
-    apiSettings: () => request<{ settings: ApiSettings; keys: ApiKey[] }>("/settings/api"),
-    saveApiSettings: (body: Partial<ApiSettings>) =>
-        request<{ settings: ApiSettings; keys: ApiKey[]; restamped: number; sweep: { recycled: { id: string; title: string }[] }; previousPeriod: number }>(
-            "/settings/api",
+    /** Publishing policy (recycle period) — a publishing rule, not an API rule. */
+    publishSettings: () => request<{ settings: PublishSettings }>("/settings/publish"),
+    savePublishSettings: (body: Partial<PublishSettings>) =>
+        request<{ settings: PublishSettings; restamped: number; sweep: { recycled: { id: string; title: string }[] }; previousPeriod: number }>(
+            "/settings/publish",
             { method: "PUT", body: JSON.stringify(body) },
         ),
+    endpoint: () => request<ApiEndpoint>("/settings/endpoint"),
     previewSchedule: (days: number) =>
         request<{ days: number; posts: { id: string; title: string; published_at: string; unpublish_at: string; days_left: number; overdue: boolean }[] }>(
-            `/settings/api/preview?days=${days}`,
+            `/settings/publish/preview?days=${days}`,
         ),
 
     apiKeys: () => request<{ keys: ApiKey[]; settings: ApiSettings }>("/settings/api-keys"),

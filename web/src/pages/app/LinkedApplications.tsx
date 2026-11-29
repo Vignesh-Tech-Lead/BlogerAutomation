@@ -8,7 +8,6 @@ import CircularProgress from "@mui/material/CircularProgress";
 import Divider from "@mui/material/Divider";
 import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
-import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
@@ -17,7 +16,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { Modal } from "@/components/app/Modal";
-import { PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
+import { Card, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
 import { api, type LinkedApp } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 
@@ -132,18 +131,18 @@ export const LinkedApplications = () => {
                     ))}
                 </Stack>
             ) : apps.length === 0 ? (
-                <Paper variant="outlined" sx={{ p: 6, textAlign: "center" }}>
+                <Card sx={{ p: 6, textAlign: "center" }}>
                     <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
                         No applications yet
                     </Typography>
                     <Button variant="contained" sx={{ mt: 2 }} startIcon={<AddIcon />} onClick={() => setConnectOpen(true)}>
                         Add application
                     </Button>
-                </Paper>
+                </Card>
             ) : (
                 <Stack spacing={1.5}>
                     {apps.map((app) => (
-                        <Paper key={app.id} variant="outlined" sx={{ p: 2.5 }}>
+                        <Card key={app.id} sx={{ p: 2.5 }}>
                             <Box sx={{ display: "flex", alignItems: "flex-start", gap: 2, flexWrap: "wrap" }}>
                                 <Box sx={{ minWidth: 0, flex: 1 }}>
                                     <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
@@ -191,7 +190,7 @@ export const LinkedApplications = () => {
                                     </Tooltip>
                                 </Stack>
                             </Box>
-                        </Paper>
+                        </Card>
                     ))}
                 </Stack>
             )}

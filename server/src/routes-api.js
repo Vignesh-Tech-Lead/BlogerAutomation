@@ -2,17 +2,20 @@ import express from "express";
 import { sql, nowIso } from "./db.js";
 import { addDays, createApiSecret, newId, sha256 } from "./security.js";
 import {
+    API_KEY_ROTATION_DAYS,
     annotateKey,
     backfillRecycleDates,
     computeUnpublishAt,
     daysLeftUntil,
     getApiSettings,
+    getPublishSettings,
     httpError,
     logActivity,
     logSettingsAudit,
     normalizeApiSettings,
     restampUnpublishDates,
     runRecycleSweep,
+    savePublishSettings,
     sweepApiKeys,
 } from "./policy.js";
 import { asyncRoute, requireAuth, publicUser } from "./routes-auth.js";
@@ -57,6 +60,7 @@ api.get(
         await backfillRecycleDates(userId);
         const sweep = await runRecycleSweep(userId);
         const settings = await getApiSettings(userId);
+        const publish = await getPublishSettings(userId);
 
         const statusRows = await sql`
             SELECT status, COUNT(*)::int AS total FROM posts WHERE user_id = ${userId} GROUP BY status`;
@@ -118,7 +122,9 @@ api.get(
 
         res.json({
             user: await publicUser(req.user),
-            settings,
+            // Publishing policy (recycle period) is reported separately from the
+            // API key settings, because they are different concerns.
+            settings: publish,
             stats: {
                 posts: totals.posts,
                 views: totals.views,
@@ -233,7 +239,7 @@ api.post(
     asyncRoute(async (req, res) => {
         const userId = req.user.id;
         const post = await getPostOrThrow(userId, req.params.id);
-        const settings = await getApiSettings(userId);
+        const settings = await getPublishSettings(userId);
         const now = nowIso();
         const unpublishAt = settings.auto_recycle_enabled ? computeUnpublishAt(now, settings.recycle_period_days) : null;
         const platforms = (
@@ -266,7 +272,7 @@ api.post(
         await sql`
             UPDATE posts SET status = 'recycled', recycled_at = ${now}, sync_platforms = '', updated_at = ${now}
             WHERE id = ${post.id}`;
-        await logActivity(userId, "recycled", `“${post.title}” was removed from your platform and moved to recycled.`, post.id);
+        await logActivity(userId, "recycled", `“${post.title}” was removed from the published application and moved to recycled.`, post.id);
         res.json({ post: serializePost(await getPostOrThrow(userId, post.id)) });
     }),
 );
@@ -402,56 +408,86 @@ api.delete(
 );
 
 /* ------------------------------------------------------------------ *
- *  Settings — recycle period
+ *  Settings — public endpoint
+ * ------------------------------------------------------------------ *
+ *  The app is hosted on Vercel, so the workspace URL an MCP client (or any
+ *  other integration) should point at is the deployment URL. It is resolved in
+ *  this order: an explicitly configured URL (APP_URL / PUBLIC_APP_URL, or the
+ *  X-Forwarded-Proto + Host pair Vercel sends), then whatever host the request
+ *  arrived on.
+ * ------------------------------------------------------------------ */
+
+// The workspace is hosted on Vercel: the production URL is the endpoint that MCP
+// clients and API keys point at, whatever host the request itself arrived on.
+const PRODUCTION_URL = "https://blogflow-automation.vercel.app";
+
+const resolveBaseUrl = (req) => {
+    const configured = (process.env.APP_URL || process.env.PUBLIC_APP_URL || "").trim().replace(/\/+$/, "");
+    if (configured) return { baseUrl: configured, source: "configured" };
+
+    const deployment = (process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || "").trim();
+    if (deployment) return { baseUrl: `https://${deployment.replace(/^https?:\/\//, "").replace(/\/+$/, "")}`, source: "configured" };
+
+    // Local runs keep their own host so the API stays callable; every other
+    // request is served from the Vercel deployment.
+    const host = (req.headers["x-forwarded-host"] || req.headers.host || "").toString().split(",")[0].trim();
+    if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) {
+        const proto = (req.headers["x-forwarded-proto"] || req.protocol || "http").toString().split(",")[0].trim();
+        return { baseUrl: `${proto}://${host}`, source: "request" };
+    }
+    return { baseUrl: PRODUCTION_URL, source: "configured" };
+};
+
+api.get(
+    "/settings/endpoint",
+    asyncRoute(async (req, res) => {
+        const { baseUrl, source } = resolveBaseUrl(req);
+        res.json({ baseUrl, mcpUrl: `${baseUrl}/api/mcp`, source });
+    }),
+);
+
+/* ------------------------------------------------------------------ *
+ *  Settings — publishing policy
+ * ------------------------------------------------------------------ *
+ *  The recycle period governs how long a post stays live on the application it
+ *  was published to. It is a publishing rule, so it lives here and not with the
+ *  API keys.
  * ------------------------------------------------------------------ */
 
 api.get(
-    "/settings/api",
+    "/settings/publish",
     asyncRoute(async (req, res) => {
-        const settings = await getApiSettings(req.user.id);
-        res.json({ settings, keys: await sweepApiKeys(req.user.id, settings) });
+        res.json({ settings: await getPublishSettings(req.user.id) });
     }),
 );
 
 api.put(
-    "/settings/api",
+    "/settings/publish",
     asyncRoute(async (req, res) => {
         const userId = req.user.id;
+        const previous = await getPublishSettings(userId);
         const settings = normalizeApiSettings(req.body || {});
-        const previous = await getApiSettings(userId);
-        await sql`
-            INSERT INTO api_settings (user_id, recycle_period_days, auto_recycle_enabled, grace_period_days, updated_at)
-            VALUES (${userId}, ${settings.recycle_period_days}, ${settings.auto_recycle_enabled}, ${settings.grace_period_days}, ${nowIso()})
-            ON CONFLICT (user_id) DO UPDATE SET
-                recycle_period_days = EXCLUDED.recycle_period_days,
-                auto_recycle_enabled = EXCLUDED.auto_recycle_enabled,
-                grace_period_days = EXCLUDED.grace_period_days,
-                updated_at = EXCLUDED.updated_at`;
+        const saved = await savePublishSettings(userId, settings);
 
         const restamped = await restampUnpublishDates(userId, settings.recycle_period_days);
         const sweep = await runRecycleSweep(userId);
-        const summary = `Recycle period set to ${settings.recycle_period_days} days (was ${previous.recycle_period_days}) · ${restamped} live post(s) re-stamped`;
+        const summary = `Recycle period set to ${settings.recycle_period_days} days (was ${previous.recycle_period_days}) · ${restamped} published post(s) re-stamped`;
         await logSettingsAudit(userId, "recycle", summary);
         if (previous.recycle_period_days !== settings.recycle_period_days) {
             await logActivity(userId, "settings", summary);
         }
 
-        res.json({
-            settings: await getApiSettings(userId),
-            keys: await sweepApiKeys(userId, settings),
-            restamped,
-            sweep,
-            previousPeriod: previous.recycle_period_days,
-        });
+        res.json({ settings: saved, restamped, sweep, previousPeriod: previous.recycle_period_days });
     }),
 );
 
 /** Live preview of the recycle schedule for a candidate period. */
 api.get(
-    "/settings/api/preview",
+    "/settings/publish/preview",
     asyncRoute(async (req, res) => {
         const userId = req.user.id;
-        const days = Number(req.query.days || (await getApiSettings(userId)).recycle_period_days);
+        const publish = await getPublishSettings(userId);
+        const days = Number(req.query.days || publish.recycle_period_days);
         const posts = (
             await sql`
                 SELECT * FROM posts
@@ -495,11 +531,11 @@ api.post(
         const scopes = Array.isArray(req.body?.scopes) ? req.body.scopes : String(req.body?.scopes || "").split(",").filter(Boolean);
         const { prefix, secret, hash } = createApiSecret();
         const id = newId("key");
-        const expiresAt = addDays(new Date(), settings.recycle_period_days).toISOString();
+        const expiresAt = addDays(new Date(), API_KEY_ROTATION_DAYS).toISOString();
         await sql`
             INSERT INTO api_keys (id, user_id, name, prefix, secret_hash, scopes, created_at, expires_at, revoked_at)
             VALUES (${id}, ${userId}, ${name}, ${prefix}, ${hash}, ${scopes.join(",")}, ${nowIso()}, ${expiresAt}, ${null})`;
-        await logActivity(userId, "apikey", `Created API key “${name}”. Rotation in ${settings.recycle_period_days} days.`);
+        await logActivity(userId, "apikey", `Created API key “${name}”. Rotation in ${API_KEY_ROTATION_DAYS} days.`);
         const [key] = await sql`SELECT * FROM api_keys WHERE id = ${id}`;
         res.status(201).json({ key: annotateKey(key, settings), secret });
     }),
@@ -514,7 +550,7 @@ api.post(
         const key = rows[0];
         if (!key) throw httpError(404, "That API key does not exist.");
         const { prefix, secret, hash } = createApiSecret();
-        const expiresAt = addDays(new Date(), settings.recycle_period_days).toISOString();
+        const expiresAt = addDays(new Date(), API_KEY_ROTATION_DAYS).toISOString();
         await sql`
             UPDATE api_keys SET prefix = ${prefix}, secret_hash = ${hash}, created_at = ${nowIso()},
                 expires_at = ${expiresAt}, revoked_at = NULL

@@ -63,12 +63,12 @@ LEFT=$(curl -s -b /tmp/u.txt $B/posts/$PID | jget 'j.post.days_left')
 check "days_left counts 30 days remaining" 30 "$LEFT"
 
 echo "== 8. Change recycle period to 5 days -> live post re-stamped"
-SAVE=$(curl -s -b /tmp/u.txt -X PUT $B/settings/api -H "$J" -d '{"recycle_period_days":5,"auto_recycle_enabled":true,"grace_period_days":2}')
+SAVE=$(curl -s -b /tmp/u.txt -X PUT $B/settings/publish -H "$J" -d '{"recycle_period_days":5,"auto_recycle_enabled":true,"grace_period_days":2}')
 check "one live post restamped" 1 "$(echo "$SAVE" | jget 'j.restamped')"
 check "post re-stamped to 5 days" 5 "$(curl -s -b /tmp/u.txt $B/posts/$PID | jget 'Math.round((new Date(j.post.unpublish_at)-new Date(j.post.published_at))/86400000)')"
 
 echo "== 9. Invalid recycle period rejected"
-BADP=$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X PUT $B/settings/api -H "$J" -d '{"recycle_period_days":900}')
+BADP=$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X PUT $B/settings/publish -H "$J" -d '{"recycle_period_days":900}')
 check "period 900 rejected" 400 "$BADP"
 
 echo "== 10. Sweep removes a post whose period has elapsed"
@@ -79,6 +79,12 @@ check "post status now recycled" recycled "$(curl -s -b /tmp/u.txt $B/posts/$PID
 
 echo "== 11. Restore recycled post"
 check "restore -> draft" draft "$(curl -s -b /tmp/u.txt -X POST $B/posts/$PID/restore | jget 'j.post.status')"
+
+echo "== 11b. Recycle period is a publishing rule, not an API setting"
+check "publish settings expose the period" 5 "$(curl -s -b /tmp/u.txt $B/settings/publish | jget 'j.settings.recycle_period_days')"
+check "api keys do not expose a recycle period" 0 "$(curl -s -b /tmp/u.txt $B/settings/api-keys | jget 'Object.keys(j.settings).includes("recycle_period_days")?1:0')"
+check "api keys report a rotation window" 30 "$(curl -s -b /tmp/u.txt $B/settings/api-keys | jget 'j.settings.rotation_days')"
+check "workspace endpoint is reported for MCP" 1 "$(curl -s -b /tmp/u.txt $B/settings/endpoint | jget 'j.mcpUrl.endsWith("/api/mcp")?1:0')"
 
 echo "== 12. API keys: create, authenticate, rotate, revoke"
 KC=$(curl -s -b /tmp/u.txt -X POST $B/settings/api-keys -H "$J" -d '{"name":"Test key","scopes":["posts:read"]}')

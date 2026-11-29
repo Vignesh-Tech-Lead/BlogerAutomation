@@ -40,17 +40,17 @@ export const StatCard = ({
     const t = tones[tone];
     const max = Math.max(...(spark ?? [1]), 1);
     return (
-        <div className="card-soft group relative overflow-hidden rounded-2xl border border-secondary bg-primary p-5">
+        <div className="block-surface group relative overflow-hidden px-5 py-4">
             <div className="relative flex items-start justify-between gap-3">
                 <div>
                     <p className="text-sm font-medium text-tertiary">{label}</p>
                     <p className="mt-1.5 text-display-xs font-semibold tracking-[-0.02em] text-primary">{value}</p>
                 </div>
-                <span className={cx("inline-flex size-11 items-center justify-center rounded-xl shadow-xs", t.icon)}>
+                <span className={cx("inline-flex size-10 items-center justify-center", t.icon)}>
                     <Icon className="size-5" />
                 </span>
             </div>
-            <div className="relative mt-4 flex items-end justify-between gap-3">
+            <div className="relative mt-3 flex items-end justify-between gap-3">
                 <div className="flex items-center gap-2">
                     {trend ? (
                         <span
@@ -85,9 +85,9 @@ export const StatCard = ({
 export const MiniStat = ({ label, value, tone = "gray" }: { label: string; value: ReactNode; tone?: Tone }) => {
     const t = tones[tone];
     return (
-        <div className={cx("rounded-xl border border-secondary bg-primary p-3 ring-1 ring-inset", t.ring)}>
+        <div className="flex items-baseline justify-between gap-2 py-1.5">
             <p className="text-xs font-medium text-tertiary">{label}</p>
-            <p className={cx("mt-1 text-lg font-semibold", t.text)}>{value}</p>
+            <p className={cx("text-sm font-semibold", t.text)}>{value}</p>
         </div>
     );
 };
@@ -104,9 +104,9 @@ export const Meter = ({
     className?: string;
     height?: string;
 }) => (
-    <div className={cx("w-full overflow-hidden rounded-full bg-tertiary", height, className)}>
+    <div className={cx("w-full overflow-hidden bg-[#eef0f2]", height, className)}>
         <div
-            className={cx("h-full rounded-full transition-all duration-500", tones[tone].bar)}
+            className={cx("h-full transition-all duration-500", tones[tone].bar)}
             style={{ width: `${Math.min(100, Math.max(0, value))}%` }}
         />
     </div>

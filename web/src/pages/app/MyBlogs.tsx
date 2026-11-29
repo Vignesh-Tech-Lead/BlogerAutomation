@@ -115,56 +115,44 @@ export const MyBlogs = () => {
                 }
             />
 
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                {[
-                    { key: "published", label: "Published", tone: "success", icon: SendIcon },
-                    { key: "scheduled", label: "Scheduled", tone: "blue", icon: CalendarMonthIcon },
-                    { key: "draft", label: "Drafts", tone: "gray", icon: EditIcon },
-                    { key: "recycled", label: "Recycled", tone: "warning", icon: HistoryIcon },
-                ].map((item) => {
-                    const palette: Record<string, string> = {
-                        success: "bg-[#eef1f4] text-[#1f2933]",
-                        blue: "bg-[#f2f4f6] text-[#1f2933]",
-                        gray: "bg-[#f9fafb] text-[#344054]",
-                        warning: "bg-[#f5f6f7] text-[#1f2933]",
-                    };
-                    return (
+            <Card>
+                <div className="grid grid-cols-2 divide-x divide-[#e4e7ec] sm:grid-cols-4">
+                    {[
+                        { key: "published", label: "Published" },
+                        { key: "scheduled", label: "Scheduled" },
+                        { key: "draft", label: "Drafts" },
+                        { key: "recycled", label: "Recycled" },
+                    ].map((item) => (
                         <button
                             key={item.key}
                             type="button"
                             onClick={() => setTab(item.key as typeof tab)}
                             className={cx(
-                                "card-soft flex items-center gap-3 rounded-lg border p-4 text-left transition",
-                                palette[item.tone],
-                                tab === item.key ? "border-brand-300 ring-2 ring-brand/20" : "border-secondary",
+                                "px-5 py-4 text-left transition",
+                                tab === item.key ? "bg-[#f9fafb]" : "hover:bg-[#f9fafb]",
                             )}
                         >
-                            <span className="flex size-10 items-center justify-center rounded-lg bg-white/80 shadow-xs">
-                                <item.icon className="size-5" />
-                            </span>
-                            <div>
-                                <p className="text-xl font-semibold">{counts[item.key as keyof typeof counts]}</p>
-                                <p className="text-xs font-medium opacity-80">{item.label}</p>
-                            </div>
+                            <p className="text-xl font-semibold text-[#1f2933]">{counts[item.key as keyof typeof counts]}</p>
+                            <p className="text-xs font-medium text-[#667085]">{item.label}</p>
                         </button>
-                    );
-                })}
-            </div>
+                    ))}
+                </div>
+            </Card>
 
             <Card>
                 <CardHeader
                     title="Your posts"
                     subtitle={`${filtered.length} post(s) in this view`}
                     action={
-                        <div className="flex rounded-lg border border-secondary p-0.5">
+                        <div className="flex items-center gap-2">
                             {(["all", "published", "scheduled", "draft", "recycled"] as const).map((option) => (
                                 <button
                                     key={option}
                                     type="button"
                                     onClick={() => setTab(option)}
                                     className={cx(
-                                        "rounded-md px-2.5 py-1 text-xs font-semibold capitalize transition",
-                                        tab === option ? "bg-primary text-primary shadow-xs" : "text-tertiary hover:text-secondary",
+                                        "px-1 py-1 text-xs font-semibold capitalize transition",
+                                        tab === option ? "text-[#1f2933] underline underline-offset-4" : "text-[#98a2b3] hover:text-[#475467]",
                                     )}
                                 >
                                     {option}
@@ -177,7 +165,7 @@ export const MyBlogs = () => {
                 {posts === null ? (
                     <div className="space-y-3 p-4">
                         {[0, 1, 2, 3].map((key) => (
-                            <Skeleton key={key} className="h-16 rounded-xl" />
+                            <Skeleton key={key} className="h-16" />
                         ))}
                     </div>
                 ) : filtered.length === 0 ? (
@@ -298,23 +286,23 @@ export const MyBlogs = () => {
                                 { label: "Author", value: selected.author },
                                 { label: "Views", value: formatNumber(selected.views) },
                             ].map((row) => (
-                                <div key={row.label} className="rounded-xl border border-secondary p-3">
-                                    <p className="text-xs font-medium text-quaternary">{row.label}</p>
-                                    <p className="mt-0.5 text-sm font-semibold text-primary">{row.value}</p>
+                                <div key={row.label} className="flex items-baseline justify-between gap-2 border-b border-[#e4e7ec] py-1.5">
+                                    <p className="text-xs font-medium text-[#667085]">{row.label}</p>
+                                    <p className="text-sm font-medium text-[#1f2933]">{row.value}</p>
                                 </div>
                             ))}
                         </div>
                         {selected.sync_platforms.length ? (
-                            <div className="flex items-center gap-2 rounded-xl bg-[#eef1f4] p-3 text-xs text-[#1f2933]">
-                                <CheckIcon className="size-4" /> Syndicated to {selected.sync_platforms.join(", ")}
+                            <div className="flex items-center gap-2 border-t border-[#e4e7ec] py-2 text-xs text-[#475467]">
+                                <CheckIcon className="size-4" /> {selected.sync_platforms.join(", ")}
                             </div>
                         ) : null}
                         <div>
                             <p className="text-xs font-semibold uppercase tracking-wide text-quaternary">Summary</p>
                             <p className="mt-1 text-sm text-secondary">{selected.excerpt || "No summary yet."}</p>
                         </div>
-                        <div className="rounded-xl border border-secondary bg-secondary/50 p-3">
-                            <p className="whitespace-pre-line text-sm leading-6 text-secondary">{selected.content.slice(0, 700) || "No content."}</p>
+                        <div>
+                            <p className="whitespace-pre-line text-sm leading-6 text-[#475467]">{selected.content.slice(0, 700) || "No content."}</p>
                         </div>
                         <div className="flex flex-wrap gap-2 border-t border-secondary pt-3">
                             {selected.status !== "published" ? (
