@@ -471,6 +471,18 @@ console.log(deep.every((p) => re.test(p)) && !assets.some((p) => re.test(p)) ? 1
 ")"
 check "the shell fallback is a real file in the build" 1 "$([ -f "$ROOT/web/dist/index.html" ] && echo 1 || echo 0)"
 
+echo "== 20. Health distinguishes a missing column from an outage"
+# A deployment that runs ahead of its migrations selects a column the database
+# does not have. Every such query fails with 42703, and the generic handler used
+# to report that as "Database unavailable" — sending people to recheck a
+# connection string that was fine. The health payload must not do that.
+check "health is not blaming the connection" false "$(echo "$HEALTH" | jget 'String(j.detail === "SCHEMA_DRIFT" && /Database unavailable/.test(String(j.error)))')"
+check "a drift report names the missing column" 1 "$(node -e "
+const d = JSON.parse(process.argv[1]);
+if (d.detail !== 'SCHEMA_DRIFT') console.log(1);
+else console.log(Array.isArray(d.missing_columns) && d.missing_columns.every((c) => c.table && c.column) ? 1 : 0);
+" "$HEALTH")"
+
 echo
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

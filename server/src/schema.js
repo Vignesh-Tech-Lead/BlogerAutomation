@@ -450,6 +450,36 @@ export async function rlsBlockedTables() {
     return rows.map((row) => row.relname);
 }
 
+/**
+ * Columns the API reads that the live database may not have yet.
+ *
+ * A missing column is not a connection problem, but it *looks* like one: every
+ * query selecting it fails with 42703, the error handler classifies that as a
+ * database failure, and the browser shows "Database unavailable". This list lets
+ * the health check say which column is missing instead. It has to be maintained
+ * by hand, so it only covers columns added by hand as well — the ones most likely
+ * to be skipped when a deployment runs ahead of its migrations.
+ */
+const REQUIRED_COLUMNS = [
+    { table: "linked_applications", column: "settings", migration: "20261130003000_linked_app_settings.sql" },
+];
+
+/** Required columns that the live database does not have. */
+export async function missingColumns() {
+    try {
+        const rows = await sql`
+            SELECT table_name, column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public'`;
+        const present = new Set(rows.map((row) => `${row.table_name}.${row.column_name}`));
+        return REQUIRED_COLUMNS.filter((item) => !present.has(`${item.table}.${item.column}`));
+    } catch {
+        // The health check already reports an unreachable database; this is a
+        // second opinion, so a failure here must not turn into a third error.
+        return [];
+    }
+}
+
 let ensured = null;
 /** Runs the bootstrap once per process; concurrent callers share the same promise. */
 export function ensureSchemaOnce() {

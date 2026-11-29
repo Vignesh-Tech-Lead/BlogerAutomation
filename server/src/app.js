@@ -7,7 +7,7 @@ import { oauthRouter, userForAccessToken, wellKnown, wellKnownAuthServer } from 
 import { api } from "./routes-api.js";
 import { ensureSchemaOnce } from "./schema.js";
 import { activeConnection, connectDatabase, missingDatabaseSetting } from "./db.js";
-import { rlsBlockedTables } from "./schema.js";
+import { missingColumns, rlsBlockedTables } from "./schema.js";
 import { supabaseConfig } from "./supabase-auth.js";
 
 /**
@@ -49,6 +49,20 @@ app.get("/api/health", async (_req, res) => {
         const { sql } = await import("./db.js");
         const joined = await connectDatabase();
         const blocked = await rlsBlockedTables();
+        // A deployment that runs ahead of its migrations is a configuration
+        // problem, not an outage — say so, because the app's own error handler
+        // reports a missing column as "Database unavailable".
+        const drift = await missingColumns();
+        if (drift.length) {
+            return res.status(503).json({
+                ok: false,
+                error: "Database is missing a column this deployment needs.",
+                hint: `Apply the migration(s) for: ${drift.map((item) => `${item.table}.${item.column}`).join(", ")}. The API connects as a role that does not own the tables, so the automatic ADD COLUMN in the schema bootstrap cannot run without SUPABASE_DB_OWNER_PASSWORD.`,
+                detail: "SCHEMA_DRIFT",
+                missing_columns: drift,
+                connection: joined.connection,
+            });
+        }
         if (blocked.length) {
             // Row level security is on and this role is neither the owner nor
             // BYPASSRLS: every read returns nothing and every write fails.
@@ -219,6 +233,19 @@ app.use((error, _req, res, _next) => {
             ...(error.extra || {}),
             detail: error.code,
             missing: missingDatabaseSetting(),
+        });
+    }
+    if (String(error.code) === "42703") {
+        // undefined_column. Nothing is wrong with the connection: this deployment
+        // selects a column the database does not have yet. Saying "database
+        // unavailable" here sent developers to check credentials and host names.
+        console.error("[db] schema drift:", error.message);
+        return res.status(503).json({
+            ok: false,
+            error: "Database is missing a column this deployment needs.",
+            hint: "A column selected by the API does not exist in the database. Apply the pending migration in supabase/migrations, then reload. The automatic bootstrap cannot add it unless SUPABASE_DB_OWNER_PASSWORD is set, because the API's role does not own the tables.",
+            detail: "SCHEMA_DRIFT",
+            reason: error.message,
         });
     }
     if (isDbError(error)) {
