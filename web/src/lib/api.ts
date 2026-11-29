@@ -153,7 +153,11 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
 
     if (!response.ok) {
         if (response.status === 401 && unauthorizedHandler) unauthorizedHandler();
-        throw new ApiError(payload?.error || `Request failed (${response.status})`, response.status, payload?.failures);
+        const base = payload?.error || `Request failed (${response.status})`;
+        // Server-side setup problems (for example an unset DATABASE_URL) carry a
+        // hint; showing it beats a generic failure while the env is unfinished.
+        const message = payload?.hint ? `${base} ${payload.hint}` : base;
+        throw new ApiError(message, response.status, payload?.failures);
     }
     return payload as T;
 }
