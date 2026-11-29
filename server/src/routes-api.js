@@ -2,7 +2,14 @@ import express from "express";
 import { sql, nowIso } from "./db.js";
 import { createApiSecret, encryptCredential, newId, sha256 } from "./security.js";
 import { APPLICATION_LIBRARY, FOREM_ACCEPT, libraryEntry } from "./library.js";
-import { appApiForKey, normaliseBaseUrl, publishArticle, testApplication, unpublishArticle } from "./forem.js";
+import { appApiForKey, normaliseBaseUrl, testApplication, unpublishArticle } from "./forem.js";
+import {
+    publishPostToApplications,
+    publishStatus,
+    pushToApplication,
+    refreshSyncPlatforms,
+    unpublishFromTargets,
+} from "./publishing.js";
 import {
     API_KEY_ROTATION_CHOICES,
     annotateKey,
@@ -156,159 +163,6 @@ api.get(
 );
 
 /* ------------------------------------------------------------------ *
- *  Publishing to linked applications
- * ------------------------------------------------------------------ *
- *  "Published" has to mean the article exists somewhere the reader can reach,
- *  so a publish is not finished until every connected application that is set to
- *  receive posts has answered. Each attempt is recorded in publish_records, and
- *  the post's sync_platforms lists only the applications that accepted it.
- * ------------------------------------------------------------------ */
-
-/** The article shape a Forem instance expects for `POST /api/articles`. */
-const foremArticle = (post, { published = true } = {}) => {
-    const tags = parseTags(post.tags).slice(0, 4);
-    const body = {
-        title: post.title,
-        body_markdown: post.content || post.excerpt || post.title,
-        published,
-        // Series is what Forem calls a category; it is created on first use.
-        ...(post.category && post.category !== "General" ? { series: post.category } : {}),
-        ...(tags.length ? { tags: tags.join(", ") } : {}),
-    };
-    if (post.excerpt) body.description = post.excerpt.slice(0, 250);
-    return body;
-};
-
-/** Applications that should receive a post when it is published. */
-const publishTargets = async (userId) =>
-    sql`
-        SELECT * FROM linked_applications
-        WHERE user_id = ${userId}`;
-
-/**
- * Push one post to one application and record the outcome. Never throws for a
- * remote failure — the caller reports it — but a missing key is an error worth
- * surfacing per application.
- */
-async function pushToApplication({ userId, post, app, mode }) {
-    const { api, apiKey } = appApiForKey(app);
-    const record = {
-        id: newId("push"),
-        userId,
-        postId: post.id,
-        appId: app.id,
-        appName: app.name,
-        mode,
-    };
-
-    if (!apiKey) {
-        const message = "No API key is stored for this application — add one and test it.";
-        await recordPublish({ ...record, ok: 0, message });
-        return { app_id: app.id, app: app.name, ok: false, message };
-    }
-
-    try {
-        const created = await publishArticle({ url: app.url, apiKey, api, article: foremArticle(post) });
-        await recordPublish({
-            ...record,
-            ok: 1,
-            remoteId: created.remote_id,
-            remoteUrl: created.remote_url,
-            message: created.remote_url ? `Published to ${created.remote_url}` : "Published.",
-        });
-        return {
-            app_id: app.id,
-            app: app.name,
-            ok: true,
-            remote_id: created.remote_id,
-            url: created.remote_url,
-            message: created.remote_url ? `Live at ${created.remote_url}` : "Published.",
-        };
-    } catch (error) {
-        const message = error instanceof Error ? error.message : "The application could not be reached.";
-        await recordPublish({ ...record, ok: 0, message });
-        return { app_id: app.id, app: app.name, ok: false, message };
-    }
-}
-
-async function recordPublish({ id, userId, postId, appId, appName, mode, ok, remoteId, remoteUrl, message }) {
-    await sql`
-        INSERT INTO publish_records (id, user_id, post_id, app_id, app_name, remote_id, remote_url, sync_mode, ok, message)
-        VALUES (${id}, ${userId}, ${postId}, ${appId}, ${appName}, ${remoteId ?? null}, ${remoteUrl ?? null},
-                ${mode}, ${ok}, ${message})`;
-}
-
-/** Where a post has actually been published, newest attempt per application. */
-const publishStatus = async (userId, postId) =>
-    sql`
-        SELECT DISTINCT ON (app_id) app_id, app_name, remote_id, remote_url, sync_mode, ok, message, created_at, unpublished_at
-        FROM publish_records
-        WHERE user_id = ${userId} AND post_id = ${postId}
-        ORDER BY app_id, created_at DESC`;
-
-/** Push a post to every application that takes posts automatically. */
-async function publishToTargets(userId, post, mode = "auto") {
-    const apps = (await publishTargets(userId)).filter((app) => Number(app.auto_publish) === 1);
-    const results = [];
-    // Sequential on purpose: a handful of applications, and a rate-limited API is
-    // easier to reason about one request at a time.
-    for (const app of apps) {
-        results.push(await pushToApplication({ userId, post, app, mode }));
-    }
-    return results;
-}
-
-/** The names of the applications that accepted a post. */
-const acceptedNames = (results) => results.filter((result) => result.ok).map((result) => result.app);
-
-/**
- * `sync_platforms` is the post's answer to "where is this live?" — recompute it
- * from the publish records instead of setting it by hand in each route.
- */
-async function refreshSyncPlatforms(userId, postId) {
-    const live = (await publishStatus(userId, postId)).filter((row) => row.ok && !row.unpublished_at);
-    await sql`
-        UPDATE posts SET sync_platforms = ${live.map((row) => row.app_name).join(",")}
-        WHERE id = ${postId} AND user_id = ${userId}`;
-    return live.map((row) => row.app_name);
-}
-
-/** Human sentence for the activity log, listing whatever went wrong. */
-const publishSummary = (results) => {
-    if (!results.length) return "No application is set to receive posts automatically.";
-    const ok = results.filter((result) => result.ok);
-    const failed = results.filter((result) => !result.ok);
-    const parts = [];
-    if (ok.length) parts.push(`published to ${ok.map((result) => result.app).join(", ")}`);
-    if (failed.length) {
-        parts.push(`${failed.map((result) => `${result.app}: ${result.message}`).join("; ")}`);
-    }
-    return parts.join(" — ");
-};
-
-/** Take a post down from the applications that took it automatically. */
-async function unpublishFromTargets(userId, post) {
-    const records = await sql`
-        SELECT p.*, a.url, a.api, a.api_key_encrypted, a.name AS live_name
-        FROM publish_records p
-        JOIN linked_applications a ON a.id = p.app_id AND a.user_id = p.user_id
-        WHERE p.user_id = ${userId} AND p.post_id = ${post.id}
-          AND p.ok = 1 AND p.sync_mode = 'auto' AND p.unpublished_at IS NULL`;
-    const results = [];
-    for (const record of records) {
-        const { api, apiKey } = appApiForKey(record);
-        try {
-            await unpublishArticle({ url: record.url, apiKey, api, remoteId: record.remote_id });
-            await sql`UPDATE publish_records SET unpublished_at = ${nowIso()} WHERE id = ${record.id}`;
-            results.push({ app: record.app_name, ok: true });
-        } catch (error) {
-            results.push({ app: record.app_name, ok: false, message: error instanceof Error ? error.message : "Could not remove the article." });
-        }
-    }
-    return results;
-}
-
-/* ------------------------------------------------------------------ *
  *  Posts
  * ------------------------------------------------------------------ */
 
@@ -411,20 +265,18 @@ api.post(
         // Publishing is only finished when the applications have the article. The
         // post becomes "published" locally first so a slow application cannot lose
         // a post that is already live somewhere.
-        const results = await publishToTargets(userId, post, "auto");
-        const accepted = acceptedNames(results);
-        const failed = results.filter((result) => !result.ok);
+        const report = await publishPostToApplications(userId, post, "auto");
+        const accepted = report.synced;
+        const failed = report.failed;
 
         await sql`
             UPDATE posts SET status = 'published', published_at = ${now}, unpublish_at = ${unpublishAt},
-                recycled_at = NULL, updated_at = ${now}
+                recycled_at = NULL, sync_platforms = ${accepted.join(",")}, updated_at = ${now}
             WHERE id = ${post.id}`;
-        // Where it is live: everything the applications hold, automatic or asked for.
-        await refreshSyncPlatforms(userId, post.id);
         await logActivity(
             userId,
             failed.length ? "attention" : "published",
-            `Published “${post.title}” — ${publishSummary(results)}. ` +
+            `Published “${post.title}” — ${report.summary}. ` +
                 `${unpublishAt ? `Recycle date ${new Date(unpublishAt).toLocaleDateString()}.` : "No recycle date."}`,
             post.id,
         );
@@ -434,11 +286,7 @@ api.post(
         }
         res.status(failed.length && !accepted.length ? 502 : 200).json({
             post: serializePost(await getPostOrThrow(userId, post.id)),
-            publish: {
-                results,
-                synced: accepted,
-                failed: failed.map(({ app, message }) => ({ app, message })),
-            },
+            publish: { results: report.results, synced: report.synced, failed: report.failed },
         });
     }),
 );
@@ -975,8 +823,29 @@ api.delete(
 api.get(
     "/settings/mcp",
     asyncRoute(async (req, res) => {
-        const servers = await sql`SELECT * FROM mcp_servers WHERE user_id = ${req.user.id} ORDER BY created_at ASC`;
-        res.json({ servers });
+        const userId = req.user.id;
+        const servers = await sql`SELECT * FROM mcp_servers WHERE user_id = ${userId} ORDER BY created_at ASC`;
+        // Clients that signed in through OAuth and are still able to call the
+        // endpoint. This is the list a user checks when they want to revoke a
+        // connector (ChatGPT, Claude, Cursor…).
+        const clients = await sql`
+            SELECT id, client_id, client_name, scope, access_expires_at, refresh_expires_at, created_at
+            FROM mcp_tokens
+            WHERE user_id = ${userId} AND revoked_at IS NULL AND refresh_expires_at > ${nowIso()}
+            ORDER BY created_at DESC`;
+        res.json({ servers, clients });
+    }),
+);
+
+api.delete(
+    "/settings/mcp/clients/:id",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const rows = await sql`SELECT * FROM mcp_tokens WHERE user_id = ${userId} AND id = ${req.params.id} LIMIT 1`;
+        if (!rows.length) throw httpError(404, "That connected app is not on this workspace.");
+        await sql`UPDATE mcp_tokens SET revoked_at = ${nowIso()} WHERE id = ${rows[0].id}`;
+        await logActivity(userId, "mcp", `Disconnected “${rows[0].client_name || "a connected app"}” from the MCP endpoint.`);
+        res.json({ ok: true });
     }),
 );
 

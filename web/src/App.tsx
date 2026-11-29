@@ -1,5 +1,5 @@
 import { type ReactNode } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useSearchParams } from "react-router-dom";
 import { Toaster } from "sonner";
 
 import { AppShell } from "@/components/app/AppShell";
@@ -30,8 +30,11 @@ const Protected = () => {
 
 const PublicOnly = () => {
     const { user, loading } = useAuth();
+    const [params] = useSearchParams();
+    // Already signed in and arriving to approve a connection: continue there.
+    const next = params.get("next") || "";
     if (loading) return <FullScreenLoader />;
-    if (user) return <Navigate to="/dashboard" replace />;
+    if (user) return next.startsWith("/") && !next.startsWith("//") ? <Navigate to={next} replace /> : <Navigate to="/dashboard" replace />;
     return <LoginPage />;
 };
 

@@ -16,7 +16,7 @@ import { toast } from "sonner";
 import { Checkbox } from "@/components/base/checkbox/checkbox";
 import { Card, CardHeader, PageHeader, SectionHeading, Skeleton, StatusPill } from "@/components/app/ui";
 import { Modal } from "@/components/app/Modal";
-import { api, type ApiEndpoint, type ApiKey, type Invite, type McpServer, type PublishSettings, type RotationChoice } from "@/lib/api";
+import { api, type ApiEndpoint, type ApiKey, type Invite, type McpClient, type McpServer, type PublishSettings, type RotationChoice } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatDate, formatDateTime, relativeTime, useCopy } from "@/lib/format";
 import { cx } from "@/utils/cx";
@@ -422,8 +422,17 @@ const PublishTab = () => {
  *  MCP
  * ------------------------------------------------------------------ */
 
+const CONNECT_STEPS = [
+    "Open ChatGPT and go to Plugins → + → Add custom MCP server.",
+    "Name it BlogFlow and paste the Server URL below.",
+    "Choose OAuth as the authentication, then create the plugin.",
+    "Sign in to BlogFlow and approve the connection.",
+    "In a chat, type @BlogFlow and ask it to draft a post.",
+];
+
 const McpTab = () => {
     const [servers, setServers] = useState<McpServer[] | null>(null);
+    const [clients, setClients] = useState<McpClient[] | null>(null);
     const [endpoint, setEndpoint] = useState<ApiEndpoint | null>(null);
     const [open, setOpen] = useState(false);
     const [name, setName] = useState("");
@@ -433,7 +442,14 @@ const McpTab = () => {
     const [saving, setSaving] = useState(false);
     const { copy, copied } = useCopy();
 
-    const load = () => api.mcpServers().then(({ servers: list }) => setServers(list)).catch((error) => toast.error(error.message));
+    const load = () =>
+        api
+            .mcpServers()
+            .then(({ servers: list, clients: connected }) => {
+                setServers(list);
+                setClients(connected);
+            })
+            .catch((error) => toast.error(error.message));
 
     useEffect(() => {
         load();
@@ -461,31 +477,95 @@ const McpTab = () => {
 
     // The hosting URL (Vercel) is the workspace endpoint clients should use.
     const baseUrl = endpoint?.baseUrl ?? "";
+    const mcpUrl = `${baseUrl}/api/mcp`;
     const snippet = `{
   "mcpServers": {
     "blogflow": {
-      "url": "${baseUrl}/api/mcp",
+      "url": "${mcpUrl}",
       "headers": { "x-api-key": "bf_live_…" }
     }
   }
 }`;
 
+    const disconnect = async (client: McpClient) => {
+        try {
+            await api.disconnectMcpClient(client.id);
+            toast.success(`Disconnected ${client.client_name || "the app"}.`);
+            load();
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Could not disconnect that app.");
+        }
+    };
+
     return (
         <Stack spacing={2}>
             <Card>
+                <CardHeader title="Connect ChatGPT" />
+                <Stack spacing={2} sx={{ p: 2.5 }}>
+                    <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>
+                        <Box sx={{ minWidth: 0, flex: 1 }}>
+                            <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                                Server URL
+                            </Typography>
+                            <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-all" }}>
+                                {mcpUrl}
+                            </Typography>
+                        </Box>
+                        <Button variant="outlined" size="small" onClick={() => copy(mcpUrl)}>
+                            {copied ? "Copied" : "Copy"}
+                        </Button>
+                    </Box>
+
+                    <Box component="ol" sx={{ m: 0, pl: 2.5, display: "grid", gap: 0.75 }}>
+                        {CONNECT_STEPS.map((step) => (
+                            <Typography key={step} component="li" variant="body2" color="text.secondary">
+                                {step}
+                            </Typography>
+                        ))}
+                    </Box>
+
+                    <Typography variant="caption" color="text.secondary">
+                        Authentication is OAuth: ChatGPT opens this site so you can sign in and approve, then it acts as you.
+                        Publishing tools ask for confirmation in the chat before they run.
+                    </Typography>
+                </Stack>
+            </Card>
+
+            <Card>
                 <CardHeader
-                    title="Workspace endpoint"
+                    title="Connected apps"
                     action={
-                        <Button variant="contained" onClick={() => setOpen(true)}>
+                        <Button variant="outlined" onClick={() => setOpen(true)}>
                             Register server
                         </Button>
                     }
                 />
-                <Stack spacing={1.5} sx={{ p: 2.5 }}>
-                    <Row label="Host" value={baseUrl || "—"} />
-                    <Row label="MCP URL" value={`${baseUrl}/api/mcp`} />
-                    <Row label="Source" value={endpoint?.source === "configured" ? "APP_URL" : "request host"} />
-                </Stack>
+                <Box sx={{ p: 2.5 }}>
+                    {clients === null ? null : clients.length === 0 ? (
+                        <Typography variant="body2" color="text.secondary">
+                            Nothing is connected yet. Finish the steps above and the app will appear here.
+                        </Typography>
+                    ) : (
+                        clients.map((client) => (
+                            <Box
+                                key={client.id}
+                                sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 2, py: 1.5, borderTop: "1px solid", borderColor: "divider" }}
+                            >
+                                <Box sx={{ minWidth: 0, flex: 1 }}>
+                                    <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
+                                        {client.client_name || "Unnamed app"}
+                                    </Typography>
+                                    <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block" }}>
+                                        connected {relativeTime(client.created_at)} · access renews until {new Date(client.refresh_expires_at).toLocaleDateString()}
+                                    </Typography>
+                                </Box>
+                                <Button size="small" color="error" onClick={() => disconnect(client)}>
+                                    Disconnect
+                                </Button>
+                            </Box>
+                        ))
+                    )}
+                </Box>
             </Card>
 
             <Card>
@@ -542,12 +622,16 @@ const McpTab = () => {
 
             <Card>
                 <CardHeader
-                    title="Client configuration"
+                    title="Clients that send headers"
                     action={
                         <Button onClick={() => copy(snippet)}>{copied ? "Copied" : "Copy"}</Button>
                     }
                 />
                 <Box sx={{ p: 2.5 }}>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                        ChatGPT signs in with OAuth, so it needs none of this. Codex, Cursor and your own
+                        scripts can send an API key instead — create one on the API keys tab.
+                    </Typography>
                     <Box component="pre" sx={{ m: 0, p: 2, bgcolor: "#101828", color: "#d0d5dd", fontSize: 12, lineHeight: 1.6, overflowX: "auto", fontFamily: "monospace" }}>
                         {snippet}
                     </Box>

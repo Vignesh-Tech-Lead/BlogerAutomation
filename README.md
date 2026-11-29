@@ -64,7 +64,7 @@ global 30-day timer:
 | **Linked Application** | Each application is configured by hand with three fields — **name**, **URL** and **API key** (stored hashed, shown only as a masked hint). No provider catalogue or suggestions. Per-application auto-publish toggle, edit, “send test post”, remove. |
 | **Settings → Account** | Editable display name, member-since / last sign-in, a pointer to Supabase for password resets, and an invite form listing pending invites. |
 | **Settings → API recycle period** | Day slider + presets + numeric input, auto-recycle switch, grace period, **live schedule preview table** (removal date + days left for each live post), and instant re-stamping of live posts on save. |
-| **Settings → MCP servers** | Register HTTP/SSE/stdio servers with tools, enable/disable, ping, remove, plus a copy-ready MCP client snippet. |
+| **Settings → MCP servers** | The workspace's own MCP endpoint with a copy-ready URL and the exact ChatGPT steps, the list of apps currently authorised (disconnect any), plus registration of other HTTP/SSE/stdio servers. |
 | **Settings → API keys** | Create with scopes **and a rotation period** (week / month / 3 months / 6 months / year / never), one-time secret reveal, rotate (restarts the key's own window), revoke. Each key shows its window, created date and either its next rotation with days left or “never expires”. A workspace default decides what a new key gets. API keys authenticate real requests (`x-api-key`). |
 | **Create blog** | A dedicated page (not a dialog) at `/blogs/new`: title, Plate rich-text editor with a two-row document toolbar (block style, font family and size, bold/italic/underline/strike/inline code/highlight; alignment, lists, quote, link, divider, code block, table), summary, category, tags, plus *Save draft* / *Publish*. The editor stores Markdown, so published content stays plain text. Every font family in the toolbar loads from Google Fonts on demand (`web/src/lib/fonts.ts`), so the chosen face is the face shown; tables render as real `<table>/<tbody>/<tr>/<th>/<td>` with hairline borders and a header row, and a row/column menu follows the caret.
 | **Extras** | Toasts (Sonner), skeleton loaders, empty states, responsive down to mobile, settings audit trail + activity log. |
@@ -204,10 +204,11 @@ GET  /settings/endpoint                                            (hosting + MC
 GET/POST /settings/api-keys · POST /settings/api-keys/:id/rotate · DELETE /settings/api-keys/:id
 PUT  /settings/api-keys/rotation                 (window for new keys: 1w · 1m · 3m · 6m · 1y · never)
 GET/POST /settings/mcp · PATCH/DELETE /settings/mcp/:id · POST /settings/mcp/:id/ping
+DELETE /settings/mcp/clients/:id                                 (disconnect an OAuth-connected app)
 GET  /activity
 ```
 
-Authenticate machine-to-machine calls with `x-api-key: bf_live_…` (keys are stored hashed, rotate on a fixed 30-day window and can be revoked).
+Authenticate machine-to-machine calls with `x-api-key: bf_live_…` (keys are stored hashed, rotate on the window you chose when creating them, and can be revoked).
 
 The recycle period is a **publishing rule**: it decides how long a post stays live on the application it was published to, so it lives under Publishing (`publish_settings`) and never with the API keys. MCP clients connect to the hosted workspace at `GET /settings/endpoint` → `https://blogflow-automation.vercel.app/api/mcp`.
 
@@ -218,6 +219,49 @@ needs `accept: application/vnd.forem.api-v1+json`, the key is proven with
 `GET /api/users/me` and an article is published with `POST /api/articles`. A key is tested
 before it is stored, and the stored key is encrypted (AES-256-GCM,
 `APP_SECRET`-derived) because publishing has to replay it; only the masked hint is returned.
+
+## Connecting ChatGPT to the MCP endpoint
+
+`POST /api/mcp` is a **Streamable HTTP** MCP server (protocol `2025-06-18`) that acts as the
+signed-in user: `list_posts`, `get_post`, `create_post`, `update_post`, `publish_post`,
+`list_applications`, `get_publishing_policy`, `set_publishing_policy`, `workspace_summary`.
+Read tools are marked `readOnlyHint`; ChatGPT still asks for confirmation before any tool
+that writes.
+
+In ChatGPT (Plus/Pro/Business/Edu, web):
+
+1. **Plugins → + → Add custom MCP server**.
+2. Name `BlogFlow`, Server URL `https://blogflow-automation.vercel.app/api/mcp`.
+3. Authentication: **OAuth**. Create the plugin.
+4. Sign in to BlogFlow when it opens, then **Approve** the connection.
+5. In a chat, type `@BlogFlow` and ask it to draft or publish a post.
+
+The same panel is in **Settings → MCP servers**, including a **Disconnect** button for any
+app you have authorised.
+
+That flow exists because ChatGPT's connector form has no field for a static API key or a
+custom header, so OAuth is the only way for it to hold a credential. The endpoint implements
+just enough of an OAuth 2.1 authorization server to satisfy it:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /.well-known/oauth-protected-resource` | RFC 9728 metadata naming the resource (also returned in `WWW-Authenticate` on a 401) |
+| `GET /.well-known/oauth-authorization-server` | issuer, `/authorize`, `/token`, DCR, and **S256** PKCE |
+| `POST /api/oauth/register` | dynamic client registration (public clients, no secret, https redirects only) |
+| `GET/POST /api/oauth/authorize` | consent page (sends you to `/login?next=…` if signed out) |
+| `POST /api/oauth/token` | authorization code + PKCE, and refresh-token rotation |
+| `POST /api/oauth/revoke` | revoke an access or refresh token |
+
+Access tokens (`bf_mcp_…`) last an hour, refresh tokens (`bf_ref_…`) 90 days and are rotated
+on every use; authorization codes (`bf_code_…`) last 10 minutes and are single-use. Only
+SHA-256 hashes and a client name are stored (`mcp_clients`, `mcp_codes`, `mcp_tokens`), and
+every grant belongs to one user, so a connector can never read another workspace.
+
+Scripts and other MCP clients (Codex, Cursor, your own code) can skip OAuth and send
+`x-api-key` from **Settings → API keys**, or `authorization: Bearer <session>`, on
+`POST /api/mcp`.
+
+`supabase/migrations/20261129235900_mcp_oauth.sql` creates the three MCP tables.
 
 ### Publishing actually publishes
 

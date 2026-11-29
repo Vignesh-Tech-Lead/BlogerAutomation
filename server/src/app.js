@@ -2,6 +2,8 @@ import express from "express";
 import cookieParser from "cookie-parser";
 
 import { attachUser, authRouter } from "./routes-auth.js";
+import { handleRpc, publicBaseUrl, sendRpc } from "./mcp.js";
+import { oauthRouter, userForAccessToken, wellKnown, wellKnownAuthServer } from "./oauth.js";
 import { api } from "./routes-api.js";
 import { ensureSchemaOnce } from "./schema.js";
 import { activeConnection, connectDatabase, missingDatabaseSetting } from "./db.js";
@@ -21,8 +23,9 @@ export const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 app.use(express.json({ limit: "2mb" }));
+// OAuth's token endpoint and the consent form are form-encoded; nothing else is.
+app.use(express.urlencoded({ extended: false, limit: "256kb" }));
 app.use(cookieParser());
-app.use(attachUser);
 
 // Every API request waits for the (idempotent) schema bootstrap, so a fresh
 // Supabase database becomes usable on first hit without a manual migration run.
@@ -34,6 +37,11 @@ app.use(async (_req, _res, next) => {
         next(error);
     }
 });
+
+// Who is calling. Public routes that must not require it (OAuth registration and
+// discovery) are declared before anything that needs a session, or run before
+// this middleware themselves, so this only ever annotates the request.
+app.use(attachUser);
 
 app.get("/api/health", async (_req, res) => {
     const started = Date.now();
@@ -86,6 +94,85 @@ app.get("/api/health", async (_req, res) => {
 });
 
 app.use("/api/auth", authRouter);
+
+// OAuth service + MCP endpoint. Mounted before the workspace API because they
+// have their own authentication (bearer tokens) and their own public metadata.
+app.get("/.well-known/oauth-protected-resource", wellKnown);
+app.get("/.well-known/oauth-protected-resource/api/mcp", wellKnown);
+app.get("/.well-known/oauth-authorization-server", wellKnownAuthServer);
+app.get("/.well-known/mcp-configuration", wellKnownAuthServer);
+app.use("/api/oauth", oauthRouter);
+/** The OAuth access token, if the client sent one. */
+const bearerToken = (req) => {
+    const header = req.get("authorization") || "";
+    return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+};
+
+app.all("/api/mcp", async (req, res, next) => {
+    try {
+        const baseUrl = publicBaseUrl(req);
+        // Discovery is unauthenticated: a client probes before it has a token.
+        if (req.method === "GET" && !bearerToken(req)) {
+            return res.json({
+                mcp: `${baseUrl}/api/mcp`,
+                transport: "streamable-http",
+                protocolVersion: "2025-06-18",
+                authentication: { type: "oauth", protected_resource_metadata: `${baseUrl}/.well-known/oauth-protected-resource` },
+            });
+        }
+
+        // A signed-in browser session counts too, but only for POST (a browser
+        // fetch of /api/mcp would otherwise turn a cookie into an MCP session).
+        let user = req.method === "POST" ? req.user : null;
+        if (!user) {
+            const token = bearerToken(req);
+            user = token ? await userForAccessToken(token) : null;
+        }
+        if (!user) {
+            // RFC 9728: the 401 names the metadata so the client can start OAuth.
+            res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"`);
+            return res.status(401).json({ error: "unauthorized", message: "Sign in and authorise this client to use the MCP endpoint." });
+        }
+
+        // Streamable HTTP has three verbs. This endpoint has no server-initiated
+        // stream, so GET is answered 405 (as the spec requires) and DELETE, which
+        // ends a session, is a no-op here because the transport is stateless.
+        if (req.method === "GET") {
+            res.setHeader("Allow", "POST, DELETE");
+            return res.status(405).json({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "This endpoint accepts POST only." } });
+        }
+        if (req.method === "DELETE") return res.status(204).end();
+
+        // A client that accepts both may be answered either way; JSON is the more
+        // robust choice, so SSE is only used for a client that can take nothing else.
+        const accept = String(req.get("accept") || "");
+        const wantsSse = accept.includes("text/event-stream") && !accept.includes("application/json");
+        const body = req.body;
+
+        // A notification (no id) still gets 202, per the transport spec.
+        if (Array.isArray(body)) {
+            const replies = [];
+            for (const message of body) {
+                const reply = await handleRpc(message, user.id, baseUrl);
+                if (reply) replies.push(reply);
+            }
+            return sendRpc(res, replies.length ? replies : null, { sse: wantsSse });
+        }
+        if (!body || typeof body !== "object") {
+            return res.status(400).json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
+        }
+        if (body.id === undefined && body.method) {
+            await handleRpc(body, user.id, baseUrl);
+            return res.status(202).end();
+        }
+        return sendRpc(res, await handleRpc(body, user.id, baseUrl), { sse: wantsSse });
+    } catch (error) {
+        next(error);
+    }
+});
+
+// The workspace API (everything else under /api). Last, so it cannot shadow the
+// OAuth and MCP routes above; its own router applies requireAuth.
 app.use("/api", api);
 
 app.use((req, res) => res.status(404).json({ error: `No route for ${req.method} ${req.originalUrl}` }));

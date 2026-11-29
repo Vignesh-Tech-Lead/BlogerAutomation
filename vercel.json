@@ -20,6 +20,10 @@
     ],
     "rewrites": [
         {
+            "source": "/.well-known/(.*)",
+            "destination": "/api/index.js"
+        },
+        {
             "source": "/api/(.*)",
             "destination": "/api/index.js"
         }
@@ -39,6 +43,19 @@
                 {
                     "key": "Referrer-Policy",
                     "value": "strict-origin-when-cross-origin"
+                }
+            ]
+        },
+        {
+            "source": "/api/oauth/authorize",
+            "headers": [
+                {
+                    "key": "Content-Security-Policy",
+                    "value": "frame-ancestors 'self' https://chatgpt.com https://*.openai.com https://claude.ai https://*.anthropic.com"
+                },
+                {
+                    "key": "Cache-Control",
+                    "value": "no-store"
                 }
             ]
         }

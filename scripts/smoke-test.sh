@@ -145,6 +145,37 @@ MC=$(curl -s -b /tmp/u.txt -X POST $B/settings/mcp -H "$J" -d '{"name":"Test ser
 check "mcp ping" ok "$(curl -s -b /tmp/u.txt -X POST $B/settings/mcp/$MC/ping | jget 'j.server.last_ping_at?"ok":"bad"')"
 curl -s -b /tmp/u.txt -X DELETE $B/settings/mcp/$MC > /dev/null
 
+echo "== 14b. The MCP endpoint (what ChatGPT connects to)"
+check "MCP answers 401 with the metadata URL" 1 "$(curl -s -o /dev/null -D - -X POST $B/mcp -H "$J" -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | grep -ci 'www-authenticate: Bearer resource_metadata')"
+check "protected-resource metadata is public" 1 "$(curl -s ${B%/api}/.well-known/oauth-protected-resource | grep -c '"resource"')"
+check "authorization-server metadata advertises PKCE S256" 1 "$(curl -s ${B%/api}/.well-known/oauth-authorization-server | grep -c '"code_challenge_methods_supported":\["S256"\]')"
+check "registration refuses a non-https redirect" 400 "$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/oauth/register -H "$J" -d '{"redirect_uris":["http://evil.example/cb"]}')"
+MCID=$(curl -s -X POST $B/oauth/register -H "$J" -d '{"client_name":"Smoke client","redirect_uris":["https://chatgpt.com/aip/g-callback"]}' | jget 'j.client_id')
+check "a client can register" 1 "$(echo "$MCID" | grep -c '^bf_client_')"
+MV=$(node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))")
+MCH=$(node -e "console.log(require('crypto').createHash('sha256').update(process.argv[1]).digest('base64url'))" "$MV")
+LOC=$(curl -s -o /dev/null -D - -b /tmp/u.txt -X POST $B/oauth/authorize -H "content-type: application/x-www-form-urlencoded" \
+  -d "client_id=$MCID&redirect_uri=https%3A%2F%2Fchatgpt.com%2Faip%2Fg-callback&code_challenge=$MCH&scope=blogflow&decision=approve&state=xyz" \
+  | grep -i '^location:' | tr -d '\r' | sed 's/^[Ll]ocation: //')
+MCODE=$(echo "$LOC" | sed -E 's/.*[?&]code=([^&]+).*/\1/')
+check "consent returns a code to the registered redirect" 1 "$(echo "$LOC" | grep -c 'code=bf_code_')"
+MTOK=$(curl -s -X POST $B/oauth/token -H "content-type: application/x-www-form-urlencoded" \
+  --data-urlencode "grant_type=authorization_code" --data-urlencode "code=$MCODE" \
+  --data-urlencode "redirect_uri=https://chatgpt.com/aip/g-callback" --data-urlencode "client_id=$MCID" \
+  --data-urlencode "code_verifier=$MV")
+MAT=$(echo "$MTOK" | jget 'j.access_token')
+MREFRESH=$(echo "$MTOK" | jget 'j.refresh_token')
+check "PKCE exchange returns an access token" 1 "$(echo "$MAT" | grep -c '^bf_mcp_')"
+check "MCP initializes over the bearer token" 1 "$(curl -s -X POST $B/mcp -H "authorization: Bearer $MAT" -H "$J" -H 'accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | grep -c '"serverInfo":{"name":"blogflow"')"
+check "MCP lists tools with read/write hints" 1 "$(curl -s -X POST $B/mcp -H "authorization: Bearer $MAT" -H "$J" -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | grep -c '"readOnlyHint"')"
+check "a notification is accepted with 202" 202 "$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/mcp -H "authorization: Bearer $MAT" -H "$J" -d '{"jsonrpc":"2.0","method":"notifications/initialized"}')"
+check "a bare GET is refused (no server stream)" 405 "$(curl -s -o /dev/null -w "%{http_code}" $B/mcp -H "authorization: Bearer $MAT")"
+check "a tool call answers with content" 1 "$(curl -s -X POST $B/mcp -H "authorization: Bearer $MAT" -H "$J" -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"workspace_summary","arguments":{}}}' | grep -c '"content"')"
+MROT=$(curl -s -X POST $B/oauth/token -H "content-type: application/x-www-form-urlencoded" -d "grant_type=refresh_token&refresh_token=$MREFRESH")
+check "refreshing issues a new access token" 1 "$(echo "$MROT" | jget 'j.access_token' | grep -c '^bf_mcp_')"
+check "a refresh token cannot be replayed" 400 "$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/oauth/token -H "content-type: application/x-www-form-urlencoded" -d "grant_type=refresh_token&refresh_token=$MREFRESH")"
+check "revoking a token stops the connector" 401 "$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/oauth/revoke -H "content-type: application/x-www-form-urlencoded" -d "token=$MAT" > /dev/null; curl -s -o /dev/null -w "%{http_code}" -X POST $B/mcp -H "authorization: Bearer $MAT" -H "$J" -d '{"jsonrpc":"2.0","id":4,"method":"tools/list"}')"
+
 echo "== 15. Library: dev.to / Forem is configured by its API key"
 LIB=$(curl -s -b /tmp/u.txt $B/library)
 check "library lists Forem applications" 1 "$(echo "$LIB" | grep -c '"protocol":"forem"')"

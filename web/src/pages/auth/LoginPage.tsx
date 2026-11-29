@@ -10,7 +10,7 @@ import Typography from "@mui/material/Typography";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { BrandWordmark } from "@/components/app/Brand";
 import { useAuth } from "@/lib/auth";
@@ -35,6 +35,11 @@ const describeServerProblem = (err: ApiError): string => {
 export const LoginPage = () => {
     const { login } = useAuth();
     const navigate = useNavigate();
+    const [params] = useSearchParams();
+    // Set when an app sends you here to approve a connection (the MCP consent
+    // page), so signing in returns you to that page instead of the dashboard.
+    const next = params.get("next") || "";
+    const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
 
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
@@ -97,7 +102,10 @@ export const LoginPage = () => {
         setSubmitting(true);
         try {
             await login(email.trim(), password);
-            navigate("/dashboard", { replace: true });
+            // A full page load (not a client route) so the consent page is fetched
+            // fresh from the server with the new session cookie.
+            if (safeNext !== "/dashboard") window.location.assign(safeNext);
+            else navigate("/dashboard", { replace: true });
         } catch (err) {
             setError(err instanceof ApiError ? err.message : "We could not reach the server. Please try again.");
             if (err instanceof ApiError && err.status >= 500) setDiagnosis(describeServerProblem(err));

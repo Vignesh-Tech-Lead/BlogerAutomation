@@ -144,6 +144,45 @@ export async function ensureSchema() {
         WHERE rotation NOT IN ('1w', '1m', '3m', '6m', '1y', 'never')`);
     await optional(`ALTER TABLE api_keys ALTER COLUMN expires_at DROP NOT NULL`);
 
+    // OAuth grants for the MCP endpoint (ChatGPT, Claude, …). Clients register
+    // dynamically; codes and tokens are stored hashed, and every grant belongs to
+    // exactly one workspace.
+    await optional(`
+        CREATE TABLE IF NOT EXISTS mcp_clients (
+            client_id     TEXT PRIMARY KEY,
+            client_name   TEXT NOT NULL DEFAULT '',
+            redirect_uris TEXT NOT NULL DEFAULT '',
+            created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`);
+    await optional(`
+        CREATE TABLE IF NOT EXISTS mcp_codes (
+            code_hash      TEXT PRIMARY KEY,
+            user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            client_id      TEXT NOT NULL,
+            redirect_uri   TEXT NOT NULL,
+            code_challenge TEXT NOT NULL DEFAULT '',
+            scope          TEXT NOT NULL DEFAULT '',
+            expires_at     TIMESTAMPTZ NOT NULL,
+            used_at        TIMESTAMPTZ,
+            created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`);
+    await optional(`
+        CREATE TABLE IF NOT EXISTS mcp_tokens (
+            id                 TEXT PRIMARY KEY,
+            user_id            INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            client_id          TEXT NOT NULL DEFAULT '',
+            client_name        TEXT NOT NULL DEFAULT '',
+            access_hash        TEXT NOT NULL,
+            refresh_hash       TEXT NOT NULL,
+            scope              TEXT NOT NULL DEFAULT '',
+            access_expires_at  TIMESTAMPTZ NOT NULL,
+            refresh_expires_at TIMESTAMPTZ NOT NULL,
+            revoked_at         TIMESTAMPTZ,
+            created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`);
+    await optional(`CREATE INDEX IF NOT EXISTS idx_mcp_tokens_refresh ON mcp_tokens(refresh_hash)`);
+    await optional(`CREATE INDEX IF NOT EXISTS idx_mcp_tokens_user ON mcp_tokens(user_id)`);
+
     await optional(`
         CREATE TABLE IF NOT EXISTS mcp_servers (
             id           TEXT PRIMARY KEY,

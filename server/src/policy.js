@@ -35,6 +35,15 @@ export const API_KEY_ROTATION_CHOICES = [
     { id: "never", label: "Never", days: null },
 ];
 
+/** Tags are stored comma-separated; every reader wants the list. */
+export const parsePostTags = (value) =>
+    Array.isArray(value)
+        ? value.filter(Boolean)
+        : String(value || "")
+              .split(",")
+              .map((tag) => tag.trim())
+              .filter(Boolean);
+
 /** The window assumed when a workspace has not chosen one. */
 export const API_KEY_ROTATION_DEFAULT = "1m";
 

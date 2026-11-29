@@ -164,6 +164,17 @@ export type McpServer = {
     last_ping_at: string | null;
 };
 
+/** A client (ChatGPT, Claude, …) that signed in to the MCP endpoint via OAuth. */
+export type McpClient = {
+    id: string;
+    client_id: string;
+    client_name: string;
+    scope: string;
+    access_expires_at: string;
+    refresh_expires_at: string;
+    created_at: string;
+};
+
 export type ApiKey = {
     id: string;
     name: string;
@@ -369,7 +380,8 @@ export const api = {
         }),
     revokeKey: (id: string) => request<{ ok: true }>(`/settings/api-keys/${id}`, { method: "DELETE" }),
 
-    mcpServers: () => request<{ servers: McpServer[] }>("/settings/mcp"),
+    mcpServers: () => request<{ servers: McpServer[]; clients: McpClient[] }>("/settings/mcp"),
+    disconnectMcpClient: (id: string) => request<{ ok: true }>(`/settings/mcp/clients/${id}`, { method: "DELETE" }),
     addMcpServer: (body: { name: string; endpoint: string; transport: string; tools?: string }) =>
         request<{ server: McpServer }>("/settings/mcp", { method: "POST", body: JSON.stringify(body) }),
     updateMcpServer: (id: string, body: Partial<McpServer>) =>
