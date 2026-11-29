@@ -21,6 +21,18 @@ export const SUPABASE_DEFAULTS = {
     database: "postgres",
 };
 
+/** True when the app has enough configuration to reach a real database. */
+export const isDatabaseConfigured = (env = process.env) =>
+    Boolean(env.DATABASE_URL || env.SUPABASE_DB_URL || (env.SUPABASE_DB_USER && env.SUPABASE_DB_PASSWORD));
+
+/** Which setting is missing, for an operator-facing error message. */
+export function missingDatabaseSetting(env = process.env) {
+    if (env.DATABASE_URL || env.SUPABASE_DB_URL) return null;
+    if (!env.SUPABASE_DB_USER) return "SUPABASE_DB_USER";
+    if (!env.SUPABASE_DB_PASSWORD) return "SUPABASE_DB_PASSWORD";
+    return null;
+}
+
 export function resolveConnectionString(env = process.env) {
     const explicit = env.DATABASE_URL || env.SUPABASE_DB_URL;
     if (explicit) return explicit.trim();
@@ -34,14 +46,16 @@ export function resolveConnectionString(env = process.env) {
         return `postgresql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${port}/${database}`;
     }
 
-    return "postgres://postgres:postgres@127.0.0.1:5432/postgres";
+    // Unconfigured. Locally this is the developer socket/loopback default; in a
+    // deployment it must fail loudly instead of looking like a dead database.
+    return env.VERCEL || env.NODE_ENV === "production"
+        ? ""
+        : "postgres://postgres:postgres@127.0.0.1:5432/postgres";
 }
 
-/** True when the app has enough configuration to reach a real database. */
-export const isDatabaseConfigured = (env = process.env) =>
-    Boolean(env.DATABASE_URL || env.SUPABASE_DB_URL || (env.SUPABASE_DB_USER && env.SUPABASE_DB_PASSWORD));
-
 const connectionString = resolveConnectionString();
+
+const missingSetting = missingDatabaseSetting();
 
 // Local/dev Postgres (socket or loopback) does not use TLS; Supabase always does.
 const isLocal = /127\.0\.0\.1|localhost|host=\/|\/tmp\//.test(connectionString);
@@ -72,20 +86,48 @@ const isoType = (oid) => ({
     parse: toIso,
 });
 
-export const sql = postgres(connectionString, {
-    prepare: isLocal && !isPooler,
-    ssl: isLocal ? false : "require",
-    max: Number(process.env.PG_POOL_MAX || 4),
-    idle_timeout: 20,
-    connect_timeout: 15,
-    transform: { undefined: null },
-    // `CREATE TABLE IF NOT EXISTS` emits a NOTICE per existing object; keep logs clean.
-    onnotice: () => {},
-    types: {
-        timestamptz: isoType(1184),
-        timestamp: isoType(1114),
-        date: isoType(1082),
-    },
-});
+/**
+ * Error raised when the connection settings are absent. `postgres()` would
+ * otherwise treat "" as a unix socket path and fail with a confusing ENOENT.
+ */
+export class DatabaseConfigError extends Error {
+    constructor(setting) {
+        super("Database is not configured.");
+        this.name = "DatabaseConfigError";
+        this.status = 503;
+        this.code = "DB_NOT_CONFIGURED";
+        this.extra = {
+            hint: setting
+                ? `${setting} is not set on this deployment. Supabase → Project Settings → Database → Connection string (transaction pooler) gives you the user, password and host; add them in Vercel → Settings → Environment Variables, then redeploy.`
+                : "No database connection settings were found. Set DATABASE_URL (or SUPABASE_DB_USER + SUPABASE_DB_PASSWORD + SUPABASE_DB_HOST) in Vercel → Settings → Environment Variables, then redeploy.",
+        };
+    }
+}
+
+/**
+ * The query function. When nothing is configured it throws `DatabaseConfigError`
+ * on every call, so the API answers with a precise 503 instead of a socket error.
+ */
+const unconfigured = () => {
+    throw new DatabaseConfigError(missingSetting);
+};
+
+export const sql = connectionString
+    ? postgres(connectionString, {
+          prepare: isLocal && !isPooler,
+          ssl: isLocal ? false : "require",
+          max: Number(process.env.PG_POOL_MAX || 4),
+          idle_timeout: 20,
+          connect_timeout: 15,
+          transform: { undefined: null },
+          // `CREATE TABLE IF NOT EXISTS` emits a NOTICE per existing object; keep logs clean.
+          onnotice: () => {},
+          types: {
+              timestamptz: isoType(1184),
+              timestamp: isoType(1114),
+              date: isoType(1082),
+          },
+      })
+    : Object.assign(unconfigured, { unsafe: unconfigured, end: async () => {} });
 
 export const nowIso = () => new Date().toISOString();

@@ -4,6 +4,7 @@ import cookieParser from "cookie-parser";
 import { attachUser, authRouter } from "./routes-auth.js";
 import { api } from "./routes-api.js";
 import { ensureSchemaOnce } from "./schema.js";
+import { missingDatabaseSetting } from "./db.js";
 import { supabaseConfig } from "./supabase-auth.js";
 
 /**
@@ -50,13 +51,17 @@ app.get("/api/health", async (_req, res) => {
             time: new Date().toISOString(),
         });
     } catch (error) {
-        // A friendly, explicit response while DATABASE_URL is unset or wrong.
+        // Be explicit: "not configured" and "cannot connect" are different
+        // problems and need different fixes.
         res.status(503).json({
             ok: false,
             service: "blogflow-api",
-            error: "Database unavailable.",
-            hint: "Set DATABASE_URL to your Supabase Postgres connection string (Project Settings → Database → Connection string → Transaction pooler), then redeploy.",
+            error: error.code === "DB_NOT_CONFIGURED" ? "Database is not configured." : "Database unavailable.",
+            ...(error.extra || {
+                hint: "The API reached Postgres but could not connect or run a query. Check the pooler host, the role password, and whether the database is paused.",
+            }),
             detail: error.code || error.message,
+            ...(error.code === "DB_NOT_CONFIGURED" ? { missing: missingDatabaseSetting() } : {}),
         });
     }
 });
@@ -66,19 +71,42 @@ app.use("/api", api);
 
 app.use((req, res) => res.status(404).json({ error: `No route for ${req.method} ${req.originalUrl}` }));
 
-const isDbError = (error) =>
-    Boolean(error.code) &&
-    ["ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "28P01", "3D000", "0A000", "XX000", "57P01"].includes(String(error.code));
+const DB_ERROR_CODES = [
+    "DB_NOT_CONFIGURED",
+    "ECONNREFUSED",
+    "ENOTFOUND",
+    "ETIMEDOUT",
+    "EHOSTUNREACH",
+    "ENETUNREACH",
+    "28P01", // invalid_password
+    "28000", // invalid_authorization_specification
+    "3D000", // invalid_catalog_name (database does not exist)
+    "0A000", // feature_not_supported (e.g. prepared statements on the pooler)
+    "XX000", // internal_error
+    "57P01", // admin_shutdown
+];
+const isDbError = (error) => Boolean(error.code) && DB_ERROR_CODES.includes(String(error.code));
 
 // eslint-disable-next-line no-unused-vars
 app.use((error, _req, res, _next) => {
     const status = error.status || (isDbError(error) ? 503 : 500);
     if (status >= 500) console.error(error);
+    if (error.code === "DB_NOT_CONFIGURED") {
+        console.error("[db] not configured:", missingDatabaseSetting() || "no DATABASE_URL and no SUPABASE_DB_*");
+        return res.status(503).json({
+            ok: false,
+            error: error.message,
+            ...(error.extra || {}),
+            detail: error.code,
+            missing: missingDatabaseSetting(),
+        });
+    }
     if (isDbError(error)) {
+        console.error("[db]", error.code, error.message);
         return res.status(503).json({
             ok: false,
             error: "Database unavailable.",
-            hint: "Check DATABASE_URL on Vercel: Project Settings → Database → Connection string → Transaction pooler, then redeploy.",
+            hint: "The API could not reach Supabase Postgres. Confirm SUPABASE_DB_HOST / SUPABASE_DB_PASSWORD (or DATABASE_URL) are correct and the project is not paused, then redeploy.",
             detail: error.code,
         });
     }
