@@ -73,3 +73,15 @@ DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5432/postgres" npm run dev
 
 Other scripts: `npm run db:migrate`, `npm run db:seed`, `npm run db:reset`,
 `npm run smoke` (23-case API test suite).
+
+## Verifying the deployment
+
+```bash
+curl -s https://blogflow-automation.vercel.app/api/health
+# {"ok":true,"service":"blogflow-api","database":"supabase-postgres","users":17,...}
+```
+
+`/api/health` is the fastest way to prove the whole chain works (Vercel function →
+Supabase pooler → schema). While `DATABASE_URL` is missing or wrong it answers
+`503` with a hint instead of a stack trace, so an empty health check tells you
+exactly what to fix.

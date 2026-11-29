@@ -6,12 +6,10 @@
     "outputDirectory": "web/dist",
     "functions": {
         "api/index.js": {
-            "maxDuration": 30,
-            "memory": 1024
+            "maxDuration": 30
         },
         "api/cron/recycle.js": {
-            "maxDuration": 60,
-            "memory": 512
+            "maxDuration": 60
         }
     },
     "crons": [

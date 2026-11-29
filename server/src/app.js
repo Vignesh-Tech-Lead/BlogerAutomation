@@ -28,12 +28,28 @@ app.use(async (_req, _res, next) => {
     }
 });
 
-app.get("/api/health", async (_req, res, next) => {
+app.get("/api/health", async (_req, res) => {
+    const started = Date.now();
     try {
-        const [{ users }] = await (await import("./db.js")).sql`SELECT COUNT(*)::int AS users FROM users`;
-        res.json({ ok: true, service: "blogflow-api", users, time: new Date().toISOString() });
+        const { sql } = await import("./db.js");
+        const [{ users }] = await sql`SELECT COUNT(*)::int AS users FROM users`;
+        res.json({
+            ok: true,
+            service: "blogflow-api",
+            database: "supabase-postgres",
+            users,
+            latencyMs: Date.now() - started,
+            time: new Date().toISOString(),
+        });
     } catch (error) {
-        next(error);
+        // A friendly, explicit response while DATABASE_URL is unset or wrong.
+        res.status(503).json({
+            ok: false,
+            service: "blogflow-api",
+            error: "Database unavailable.",
+            hint: "Set DATABASE_URL to your Supabase Postgres connection string (Project Settings → Database → Connection string → Transaction pooler), then redeploy.",
+            detail: error.code || error.message,
+        });
     }
 });
 
@@ -43,9 +59,23 @@ app.use("/api", api);
 app.use((req, res) => res.status(404).json({ error: `No route for ${req.method} ${req.originalUrl}` }));
 
 // eslint-disable-next-line no-unused-vars
+const isDbError = (error) =>
+    Boolean(error.code) &&
+    ["ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "28P01", "3D000", "0A000", "XX000", "57P01"].includes(
+        String(error.code),
+    );
+
 app.use((error, _req, res, _next) => {
-    const status = error.status || 500;
+    const status = error.status || (isDbError(error) ? 503 : 500);
     if (status >= 500) console.error(error);
+    if (isDbError(error)) {
+        return res.status(503).json({
+            ok: false,
+            error: "Database unavailable.",
+            hint: "Check DATABASE_URL on Vercel: Project Settings → Database → Connection string → Transaction pooler, then redeploy.",
+            detail: error.code,
+        });
+    }
     res.status(status).json({ error: error.message || "Something went wrong.", ...(error.extra || {}) });
 });
 
