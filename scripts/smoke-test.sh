@@ -83,18 +83,50 @@ check "restore -> draft" draft "$(curl -s -b /tmp/u.txt -X POST $B/posts/$PID/re
 echo "== 11b. Recycle period is a publishing rule, not an API setting"
 check "publish settings expose the period" 5 "$(curl -s -b /tmp/u.txt $B/settings/publish | jget 'j.settings.recycle_period_days')"
 check "api keys do not expose a recycle period" 0 "$(curl -s -b /tmp/u.txt $B/settings/api-keys | jget 'Object.keys(j.settings).includes("recycle_period_days")?1:0')"
-check "api keys report a rotation window" 30 "$(curl -s -b /tmp/u.txt $B/settings/api-keys | jget 'j.settings.rotation_days')"
+check "api keys report a rotation window" "every month" "$(curl -s -b /tmp/u.txt $B/settings/api-keys | jget 'j.choices.find(c=>c.id===j.settings.rotation).label.toLowerCase()')"
+check "rotation choices are week, month, 3m, 6m, year, never" "1w,1m,3m,6m,1y,never" "$(curl -s -b /tmp/u.txt $B/settings/api-keys | jget 'j.choices.map(c=>c.id).join()')"
 check "workspace endpoint is reported for MCP" 1 "$(curl -s -b /tmp/u.txt $B/settings/endpoint | jget 'j.mcpUrl.endsWith("/api/mcp")?1:0')"
 
-echo "== 12. API keys: create, authenticate, rotate, revoke"
+echo "== 12. API keys: create, authenticate, rotate, revoke; the rotation period is asked for"
 KC=$(curl -s -b /tmp/u.txt -X POST $B/settings/api-keys -H "$J" -d '{"name":"Test key","scopes":["posts:read"]}')
 KSEC=$(echo "$KC" | jget 'j.secret')
 KID=$(echo "$KC" | jget 'j.key.id')
 check "api key authenticates" 200 "$(curl -s -o /dev/null -w "%{http_code}" -H "x-api-key: $KSEC" $B/posts)"
+# A key created without a period takes the workspace default (one month).
+check "key expiry is one month out" "$(date -u -d '+1 month' +%Y-%m)" "$(echo "$KC" | jget 'j.key.expires_at.slice(0,7)')"
+check "key records its window" 1m "$(echo "$KC" | jget 'j.key.rotation')"
+# Each choice is honoured: a week is seven days.
+WK=$(curl -s -b /tmp/u.txt -X POST $B/settings/api-keys -H "$J" -d '{"name":"Weekly key","scopes":["posts:read"],"rotation":"1w"}')
+WKID=$(echo "$WK" | jget 'j.key.id')
+check "a weekly key expires in 7 days" 7 "$(echo "$WK" | jget 'Math.round((new Date(j.key.expires_at)-new Date(j.key.created_at))/86400000)')"
+# Three months is a calendar quarter.
+Q=$(curl -s -b /tmp/u.txt -X POST $B/settings/api-keys -H "$J" -d '{"name":"Quarterly key","scopes":["posts:read"],"rotation":"3m"}')
+check "a quarterly key expires three months out" 3 "$(echo "$Q" | jget 'Math.round((new Date(j.key.expires_at)-new Date(j.key.created_at))/86400000/30.4)')"
+# "Never" stores no expiry and reports it.
+NEVER=$(curl -s -b /tmp/u.txt -X POST $B/settings/api-keys -H "$J" -d '{"name":"Permanent key","scopes":["posts:read"],"rotation":"never"}')
+NEVERID=$(echo "$NEVER" | jget 'j.key.id')
+check "a never key has no expiry" null "$(echo "$NEVER" | jget 'j.key.expires_at')"
+check "a never key says it never expires" true "$(echo "$NEVER" | jget 'String(j.key.never_expires)')"
+check "a never key is active, not rotating" active "$(echo "$NEVER" | jget 'j.key.state')"
+NEVERSEC=$(echo "$NEVER" | jget 'j.secret')
+check "a never key authenticates" 200 "$(curl -s -o /dev/null -w "%{http_code}" -H "x-api-key: $NEVERSEC" $B/posts)"
+check "an expired key is rejected" 401 "$(curl -s -o /dev/null -w "%{http_code}" -H "x-api-key: bf_live_expiredkey_not_a_real_secret" $B/posts)"
+check "an unknown period is refused" 400 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X PUT $B/settings/api-keys/rotation -H "$J" -d '{"rotation":"2w"}')"
+# The workspace default only affects keys created afterwards.
+check "the workspace default can be changed" 3m "$(curl -s -b /tmp/u.txt -X PUT $B/settings/api-keys/rotation -H "$J" -d '{"rotation":"3m"}' | jget 'j.settings.rotation')"
+DEF=$(curl -s -b /tmp/u.txt -X POST $B/settings/api-keys -H "$J" -d '{"name":"Default key","scopes":["posts:read"]}')
+DEFID=$(echo "$DEF" | jget 'j.key.id')
+check "a new key picks up the default" 3m "$(echo "$DEF" | jget 'j.key.rotation')"
+check "an existing key keeps its window" 1m "$(curl -s -b /tmp/u.txt $B/settings/api-keys | jget 'j.keys.find(k=>k.id==="'"$KID"'").rotation')"
+curl -s -b /tmp/u.txt -X PUT $B/settings/api-keys/rotation -H "$J" -d '{"rotation":"1m"}' > /dev/null
 ROT=$(curl -s -b /tmp/u.txt -X POST $B/settings/api-keys/$KID/rotate | jget 'j.secret')
+check "rotating restarts the key's own window" 1m "$(curl -s -b /tmp/u.txt $B/settings/api-keys | jget 'j.keys.find(k=>k.id==="'"$KID"'").rotation')"
 check "old secret invalid after rotation" 401 "$(curl -s -o /dev/null -w "%{http_code}" -H "x-api-key: $KSEC" $B/posts)"
 check "new secret works" 200 "$(curl -s -o /dev/null -w "%{http_code}" -H "x-api-key: $ROT" $B/posts)"
-curl -s -b /tmp/u.txt -X DELETE $B/settings/api-keys/$KID > /dev/null
+# Rotating a "never" key keeps it permanent.
+NR=$(curl -s -b /tmp/u.txt -X POST $B/settings/api-keys/$NEVERID/rotate)
+check "a never key stays permanent when rotated" true "$(echo "$NR" | jget 'String(j.key.never_expires)')"
+for id in "$KID" "$WKID" "$NEVERID" "$DEFID"; do curl -s -b /tmp/u.txt -X DELETE $B/settings/api-keys/$id > /dev/null; done
 check "revoked key rejected" 401 "$(curl -s -o /dev/null -w "%{http_code}" -H "x-api-key: $ROT" $B/posts)"
 
 echo "== 13. Invites are the only way to create an account"

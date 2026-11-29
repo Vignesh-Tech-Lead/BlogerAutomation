@@ -119,6 +119,9 @@ export async function ensureSchema() {
     await optional(`ALTER TABLE api_settings DROP COLUMN IF EXISTS recycle_period_days`);
     await optional(`ALTER TABLE api_settings DROP COLUMN IF EXISTS auto_recycle_enabled`);
     await optional(`ALTER TABLE api_settings DROP COLUMN IF EXISTS grace_period_days`);
+    // The rotation window new API keys are created with (1w / 1m / 3m / 6m / 1y /
+    // never). Existing keys keep their own expiry, so this is only a default.
+    await optional(`ALTER TABLE api_settings ADD COLUMN IF NOT EXISTS key_rotation TEXT NOT NULL DEFAULT '1m'`);
 
     await optional(`
         CREATE TABLE IF NOT EXISTS api_keys (
@@ -132,6 +135,14 @@ export async function ensureSchema() {
             expires_at  TIMESTAMPTZ NOT NULL,
             revoked_at  TIMESTAMPTZ
         )`);
+    // Each key carries the rotation window it was created with, and a NULL
+    // `expires_at` means "never" — so the NOT NULL above has to go.
+    await optional(`ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS rotation TEXT NOT NULL DEFAULT '1m'`);
+    // Rows written before the choices existed carried a days count; they read as
+    // the one-month default until the key is next rotated.
+    await optional(`UPDATE api_keys SET rotation = '1m'
+        WHERE rotation NOT IN ('1w', '1m', '3m', '6m', '1y', 'never')`);
+    await optional(`ALTER TABLE api_keys ALTER COLUMN expires_at DROP NOT NULL`);
 
     await optional(`
         CREATE TABLE IF NOT EXISTS mcp_servers (

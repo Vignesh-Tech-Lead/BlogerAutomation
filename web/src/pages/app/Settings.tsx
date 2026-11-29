@@ -16,7 +16,7 @@ import { toast } from "sonner";
 import { Checkbox } from "@/components/base/checkbox/checkbox";
 import { Card, CardHeader, PageHeader, SectionHeading, Skeleton, StatusPill } from "@/components/app/ui";
 import { Modal } from "@/components/app/Modal";
-import { api, type ApiEndpoint, type ApiKey, type Invite, type McpServer, type PublishSettings } from "@/lib/api";
+import { api, type ApiEndpoint, type ApiKey, type Invite, type McpServer, type PublishSettings, type RotationChoice } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatDate, formatDateTime, relativeTime, useCopy } from "@/lib/format";
 import { cx } from "@/utils/cx";
@@ -592,7 +592,18 @@ const SCOPES = ["posts:write", "posts:read", "media:write", "settings:read", "mc
 
 const ApiTab = () => {
     const [keys, setKeys] = useState<ApiKey[] | null>(null);
-    const [rotationDays, setRotationDays] = useState(30);
+    // The window new keys are created with, and the list of choices the server offers.
+    const [rotation, setRotation] = useState("1m");
+    const [choices, setChoices] = useState<RotationChoice[]>([
+        { id: "1w", label: "Every week", days: 7 },
+        { id: "1m", label: "Every month", days: null },
+        { id: "3m", label: "Every 3 months", days: null },
+        { id: "6m", label: "Every 6 months", days: null },
+        { id: "1y", label: "Every year", days: null },
+        { id: "never", label: "Never", days: null },
+    ]);
+    /** The window chosen in the create dialog; follows the workspace default until changed. */
+    const [newRotation, setNewRotation] = useState("1m");
     const [open, setOpen] = useState(false);
     const [name, setName] = useState("");
     const [scopes, setScopes] = useState<string[]>(["posts:write", "posts:read"]);
@@ -603,9 +614,11 @@ const ApiTab = () => {
 
     const load = () =>
         api.apiKeys()
-            .then(({ keys: list, settings }) => {
+            .then(({ keys: list, settings, choices: offered }) => {
                 setKeys(list);
-                setRotationDays(settings.rotation_days);
+                setRotation(settings.rotation);
+                setNewRotation(settings.rotation);
+                if (offered?.length) setChoices(offered);
             })
             .catch((error) => toast.error(error.message));
 
@@ -616,7 +629,7 @@ const ApiTab = () => {
     const create = async () => {
         setSaving(true);
         try {
-            const result = await api.createKey(name, scopes);
+            const result = await api.createKey(name, scopes, newRotation);
             setSecret(result.secret);
             setName("");
             setOpen(false);
@@ -632,7 +645,7 @@ const ApiTab = () => {
         <Stack spacing={2}>
             <Card>
                 <CardHeader
-                    title={`API keys · rotate every ${rotationDays} days`}
+                    title="API keys"
                     action={
                         <Button variant="contained" onClick={() => setOpen(true)}>
                             Create key
@@ -640,6 +653,36 @@ const ApiTab = () => {
                     }
                 />
                 <Box sx={{ p: 2.5 }}>
+                    {/* The window applies to keys created from now on; each existing key
+                        keeps the expiry it was issued with. */}
+                    <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", gap: 2, pb: 2 }}>
+                        <TextField
+                            label="New keys rotate"
+                            select
+                            value={rotation}
+                            onChange={async (event) => {
+                                const next = event.target.value;
+                                setRotation(next);
+                                try {
+                                    await api.setKeyRotation(next);
+                                    toast.success(`New keys will rotate ${(choices.find((choice) => choice.id === next)?.label ?? "").toLowerCase()}.`);
+                                } catch (error) {
+                                    toast.error(error instanceof Error ? error.message : "Could not save the rotation period.");
+                                    load();
+                                }
+                            }}
+                            sx={{ minWidth: 200 }}
+                        >
+                            {choices.map((choice) => (
+                                <MenuItem key={choice.id} value={choice.id}>
+                                    {choice.label}
+                                </MenuItem>
+                            ))}
+                        </TextField>
+                        <Typography variant="caption" color="text.secondary" sx={{ pb: 1 }}>
+                            Applies to keys created from now on. Existing keys keep their own dates.
+                        </Typography>
+                    </Box>
                     {keys === null ? null : keys.length === 0 ? (
                         <Typography variant="body2" color="text.secondary">
                             No API keys yet.
@@ -661,13 +704,22 @@ const ApiTab = () => {
                                         {key.prefix}••••••••
                                     </Typography>
                                     <Typography variant="caption" color="text.secondary">
-                                        created {formatDate(key.created_at)} · expires {formatDate(key.expires_at)} · {key.days_left > 0 ? `${key.days_left}d left` : "expired"}
+                                        Created {formatDateTime(key.created_at)} ·{" "}
+                                        {key.never_expires || !key.expires_at
+                                            ? "never expires"
+                                            : `rotates ${formatDate(key.expires_at)} · ${key.days_left != null && key.days_left > 0 ? `${key.days_left}d left` : "expired"}`}
                                     </Typography>
                                 </Box>
                                 <Button size="small" startIcon={<RefreshIcon fontSize="small" />} onClick={async () => {
+                                    // A rotation restarts the key's own window: a monthly key
+                                    // stays monthly, a "never" key stays without an expiry.
                                     const result = await api.rotateKey(key.id);
                                     setSecret(result.secret);
-                                    toast.success(`${key.name} rotated.`);
+                                    toast.success(
+                                        result.key.never_expires
+                                            ? `${key.name} rotated. It never expires.`
+                                            : `${key.name} rotated. Next rotation ${formatDate(result.key.expires_at)}.`,
+                                    );
                                     load();
                                 }}>
                                     Rotate
@@ -722,6 +774,19 @@ const ApiTab = () => {
             >
                 <Stack spacing={2}>
                     <TextField label="Key name" placeholder="Production publisher" value={name} onChange={(event) => setName(event.target.value)} />
+                    <TextField
+                        label="Rotate"
+                        select
+                        value={newRotation}
+                        onChange={(event) => setNewRotation(event.target.value)}
+                        helperText={newRotation === "never" ? "This key stays active until you revoke it." : "You get a new secret when it is rotated."}
+                    >
+                        {choices.map((choice) => (
+                            <MenuItem key={choice.id} value={choice.id}>
+                                {choice.label}
+                            </MenuItem>
+                        ))}
+                    </TextField>
                     <Box>
                         <Typography variant="caption" color="text.secondary">
                             Scopes

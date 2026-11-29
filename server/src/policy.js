@@ -18,8 +18,65 @@ const DAY = 24 * 60 * 60 * 1000;
  *  restored, edited or republished (which starts a brand new period).
  * ------------------------------------------------------------------ */
 
-/** Rotation window for API keys — deliberately independent of the recycle period. */
-export const API_KEY_ROTATION_DAYS = 30;
+/**
+ * Rotation windows an API key can be given, deliberately independent of the
+ * recycle period. The person chooses one when the key is created (or rotated):
+ * a week, a month, three months, six months, a year — or never, which stores a
+ * NULL expiry and leaves the key active until it is revoked by hand.
+ *
+ * A month is a calendar month (28–31 days depending on the date), not 30 days.
+ */
+export const API_KEY_ROTATION_CHOICES = [
+    { id: "1w", label: "Every week", days: 7 },
+    { id: "1m", label: "Every month", months: 1 },
+    { id: "3m", label: "Every 3 months", months: 3 },
+    { id: "6m", label: "Every 6 months", months: 6 },
+    { id: "1y", label: "Every year", months: 12 },
+    { id: "never", label: "Never", days: null },
+];
+
+/** The window assumed when a workspace has not chosen one. */
+export const API_KEY_ROTATION_DEFAULT = "1m";
+
+export const rotationChoice = (id) => API_KEY_ROTATION_CHOICES.find((choice) => choice.id === id) ?? null;
+
+/**
+ * The first candidate that is a real choice, else the default. Used wherever a
+ * window comes from outside (a request body, a stored row) so a stale or
+ * hand-edited value can never turn into a crash or a key without a window.
+ */
+export const resolveRotation = (...candidates) => {
+    for (const candidate of candidates) {
+        if (rotationChoice(candidate)) return candidate;
+    }
+    return API_KEY_ROTATION_DEFAULT;
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * When a key created now would next need rotating, or null for "never".
+ * Calendar windows keep the day of the month, which is what a person expects
+ * from "every 3 months"; JavaScript rolls 31 Feb over to 3 March for us.
+ */
+export function rotationExpiry(choiceId, from = new Date()) {
+    const choice = rotationChoice(choiceId) ?? rotationChoice(API_KEY_ROTATION_DEFAULT);
+    if (choice.days === null) return null;
+    if (choice.days) return new Date(from.getTime() + choice.days * DAY_MS);
+    const next = new Date(from.getTime());
+    next.setMonth(next.getMonth() + choice.months);
+    return next;
+}
+
+/** Whole days until `expires_at`; null means the key never expires. */
+export const daysUntil = (expiresAt, now = Date.now()) =>
+    expiresAt ? Math.ceil((new Date(expiresAt).getTime() - now) / DAY_MS) : null;
+
+/** A short phrase for the activity log, e.g. "rotates every 3 months". */
+export const rotationPhrase = (choiceId) => {
+    const choice = rotationChoice(choiceId) ?? rotationChoice(API_KEY_ROTATION_DEFAULT);
+    return choice.days === null ? "never rotates" : `rotates ${choice.label.toLowerCase()}`;
+};
 
 /** Defaults for the publishing policy (kept under the historical name). */
 export const DEFAULT_PUBLISH_SETTINGS = {
@@ -53,14 +110,36 @@ export async function savePublishSettings(userId, settings) {
     return { ...settings, user_id: userId, updated_at: now };
 }
 
-/** API-side view: the key rotation window only. */
+/**
+ * API-side view: the key rotation window only.
+ *
+ * `rotation` is the choice new keys are created with; every key keeps its own
+ * expiry, so changing this never moves a key that already exists.
+ */
 export async function getApiSettings(userId) {
     const rows = await sql`SELECT * FROM api_settings WHERE user_id = ${userId} LIMIT 1`;
+    const rotation = rotationChoice(rows[0]?.key_rotation) ? rows[0].key_rotation : API_KEY_ROTATION_DEFAULT;
     return {
         user_id: userId,
-        rotation_days: API_KEY_ROTATION_DAYS,
+        rotation,
+        rotation_days: rotationChoice(rotation).days,
+        choices: API_KEY_ROTATION_CHOICES,
         updated_at: rows[0]?.updated_at ?? nowIso(),
     };
+}
+
+/** Remember the window new keys should be created with. */
+export async function saveApiRotation(userId, rotation) {
+    const choice = rotationChoice(rotation);
+    if (!choice) {
+        throw httpError(400, "Choose a rotation period from the list.");
+    }
+    const now = nowIso();
+    await sql`
+        INSERT INTO api_settings (user_id, key_rotation, updated_at)
+        VALUES (${userId}, ${choice.id}, ${now})
+        ON CONFLICT (user_id) DO UPDATE SET key_rotation = EXCLUDED.key_rotation, updated_at = EXCLUDED.updated_at`;
+    return getApiSettings(userId);
 }
 
 export function normalizePublishSettings(input) {
@@ -212,13 +291,27 @@ export async function backfillRecycleDates(userId) {
  * ------------------------------------------------------------------ */
 
 export function annotateKey(key, settings) {
-    const expires = new Date(key.expires_at).getTime();
-    const daysLeft = Math.ceil((expires - Date.now()) / DAY);
+    const daysLeft = daysUntil(key.expires_at);
+    // "Rotating" starts in the last fifth of the key's own window; a key that
+    // never expires is never due for rotation, only revocable.
+    const windowDays = key.rotation_days ?? rotationChoice(key.rotation)?.days ?? null;
+    const warning = windowDays ? Math.max(1, Math.round(windowDays * 0.2)) : null;
     let state = "active";
     if (key.revoked_at) state = "revoked";
+    else if (daysLeft === null) state = "active";
     else if (daysLeft <= 0) state = "expired";
-    else if (daysLeft <= Math.max(1, Math.round(API_KEY_ROTATION_DAYS * 0.2))) state = "rotating";
-    return { ...key, secret_hash: undefined, days_left: daysLeft, state };
+    else if (warning !== null && daysLeft <= warning) state = "rotating";
+    // A key's stored window is the choice id it was issued with; anything
+    // unrecognised (a row from before the choice existed) reads as the default.
+    const storedRotation = rotationChoice(key.rotation) ? key.rotation : null;
+    return {
+        ...key,
+        secret_hash: undefined,
+        days_left: daysLeft,
+        never_expires: daysLeft === null,
+        rotation: storedRotation ?? (windowDays === null ? "never" : API_KEY_ROTATION_DEFAULT),
+        state,
+    };
 }
 
 export async function sweepApiKeys(userId, settings) {

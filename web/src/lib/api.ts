@@ -22,10 +22,22 @@ export type PublishSettings = {
     updated_at?: string;
 };
 
+/** A rotation window an API key can be given. `days: null` means never. */
+export type RotationChoice = {
+    id: "1w" | "1m" | "3m" | "6m" | "1y" | "never";
+    label: string;
+    days: number | null;
+    months?: number;
+};
+
 /** API-side settings. Deliberately has no recycle period. */
 export type ApiSettings = {
     user_id?: number;
-    rotation_days: number;
+    /** The window new keys are created with. */
+    rotation: string;
+    /** Days in that window; null for "never". */
+    rotation_days: number | null;
+    choices: RotationChoice[];
     updated_at?: string;
 };
 
@@ -158,9 +170,14 @@ export type ApiKey = {
     prefix: string;
     scopes: string;
     created_at: string;
-    expires_at: string;
+    /** null when the key was created with "Never". */
+    expires_at: string | null;
     revoked_at: string | null;
-    days_left: number;
+    /** Whole days until the key is due; null when it never expires. */
+    days_left: number | null;
+    never_expires: boolean;
+    /** The window this key was issued with, e.g. "1m", "3m" or "never". */
+    rotation: string;
     state: "active" | "rotating" | "expired" | "revoked";
 };
 
@@ -336,10 +353,20 @@ export const api = {
             `/settings/publish/preview?days=${days}`,
         ),
 
-    apiKeys: () => request<{ keys: ApiKey[]; settings: ApiSettings }>("/settings/api-keys"),
-    createKey: (name: string, scopes: string[]) =>
-        request<{ key: ApiKey; secret: string }>("/settings/api-keys", { method: "POST", body: JSON.stringify({ name, scopes }) }),
-    rotateKey: (id: string) => request<{ key: ApiKey; secret: string }>(`/settings/api-keys/${id}/rotate`, { method: "POST" }),
+    apiKeys: () => request<{ keys: ApiKey[]; settings: ApiSettings; choices: RotationChoice[] }>("/settings/api-keys"),
+    /** The rotation window new keys are created with. */
+    setKeyRotation: (rotation: string) =>
+        request<{ settings: ApiSettings }>("/settings/api-keys/rotation", { method: "PUT", body: JSON.stringify({ rotation }) }),
+    createKey: (name: string, scopes: string[], rotation?: string) =>
+        request<{ key: ApiKey; secret: string }>("/settings/api-keys", {
+            method: "POST",
+            body: JSON.stringify({ name, scopes, rotation }),
+        }),
+    rotateKey: (id: string, rotation?: string) =>
+        request<{ key: ApiKey; secret: string }>(`/settings/api-keys/${id}/rotate`, {
+            method: "POST",
+            body: JSON.stringify(rotation ? { rotation } : {}),
+        }),
     revokeKey: (id: string) => request<{ ok: true }>(`/settings/api-keys/${id}`, { method: "DELETE" }),
 
     mcpServers: () => request<{ servers: McpServer[] }>("/settings/mcp"),

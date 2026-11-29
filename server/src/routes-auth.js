@@ -95,7 +95,10 @@ export async function attachUser(req, _res, next) {
         if (!req.user && apiKey) {
             const keys = await sql`SELECT * FROM api_keys WHERE secret_hash = ${sha256(apiKey)} LIMIT 1`;
             const key = keys[0];
-            if (key && !key.revoked_at && new Date(key.expires_at).getTime() > Date.now()) {
+            // A key created with "Never" has no expiry (NULL) and stays usable
+            // until it is revoked.
+            const keyLive = key && !key.revoked_at && (key.expires_at === null || new Date(key.expires_at).getTime() > Date.now());
+            if (keyLive) {
                 const users = await sql`SELECT * FROM users WHERE id = ${key.user_id} LIMIT 1`;
                 req.user = users[0] ?? null;
                 req.apiKeyId = key.id;

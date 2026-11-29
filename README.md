@@ -18,7 +18,37 @@ That is exactly how it works:
 3. A scheduler runs **on every dashboard load** and from a **scheduled `/api/cron/recycle` job** (every 60s in local dev, hourly via Vercel Cron in production). Any published post whose `unpublish_at` has passed is moved to **recycled**, and the article is taken down from every linked application that received it automatically (Forem: `PUT /api/articles/:id` with `published: false`).
 4. Recycled posts are never deleted. They stay in **My Blogs → Recycled**, where you can **restore** them to drafts and republish (which starts a brand new period).
 5. Changing the period **re-stamps every live post** immediately, so the new window applies to content that is already published. The settings screen previews the exact removal date for each live post before you save.
-6. The same window drives the **API recycle period**: every API key expires at the end of the period and is flagged for rotation before then.
+6. API keys keep their **own** rotation window, chosen per key: every week, every month, every 3 months, every 6 months, every year, or **never**. The recycle period never moves a key's expiry (see *API key rotation* below).
+
+---
+
+## API key rotation
+
+Rotation is asked for when a key is created — it is a property of the key, not a
+global 30-day timer:
+
+| Choice | Window |
+| --- | --- |
+| Every week | 7 days |
+| Every month | one calendar month (the default) |
+| Every 3 months | one calendar quarter |
+| Every 6 months | half a year |
+| Every year | 12 months |
+| Never | no expiry; the key stays active until it is revoked |
+
+- `POST /settings/api-keys` and `POST /settings/api-keys/:id/rotate` take
+  `{"rotation": "1w" | "1m" | "3m" | "6m" | "1y" | "never"}`. Leaving it out uses
+  the workspace default; rotating without a choice restarts the **same** window
+  the key was issued with.
+- `PUT /settings/api-keys/rotation` sets the default for **new** keys. It never
+  moves a key that already exists, and it is logged to the settings audit trail.
+- A key that is due within the last fifth of its own window is flagged
+  `rotating`; `never` keys are always `active`.
+- The expiry is a real `expires_at` (`NULL` for never); `x-api-key` requests with
+  an expired or revoked secret are rejected.
+- `supabase/migrations/20261129235500_api_key_rotation.sql` adds
+  `api_settings.key_rotation` and `api_keys.rotation` and makes `expires_at`
+  nullable.
 
 ---
 
@@ -35,7 +65,7 @@ That is exactly how it works:
 | **Settings → Account** | Editable display name, member-since / last sign-in, a pointer to Supabase for password resets, and an invite form listing pending invites. |
 | **Settings → API recycle period** | Day slider + presets + numeric input, auto-recycle switch, grace period, **live schedule preview table** (removal date + days left for each live post), and instant re-stamping of live posts on save. |
 | **Settings → MCP servers** | Register HTTP/SSE/stdio servers with tools, enable/disable, ping, remove, plus a copy-ready MCP client snippet. |
-| **Settings → API keys** | Create with scopes, one-time secret reveal, rotate, revoke; each key shows its rotation window and days left, driven by the recycle period. API keys authenticate real requests (`x-api-key`). |
+| **Settings → API keys** | Create with scopes **and a rotation period** (week / month / 3 months / 6 months / year / never), one-time secret reveal, rotate (restarts the key's own window), revoke. Each key shows its window, created date and either its next rotation with days left or “never expires”. A workspace default decides what a new key gets. API keys authenticate real requests (`x-api-key`). |
 | **Create blog** | A dedicated page (not a dialog) at `/blogs/new`: title, Plate rich-text editor with a two-row document toolbar (block style, font family and size, bold/italic/underline/strike/inline code/highlight; alignment, lists, quote, link, divider, code block, table), summary, category, tags, plus *Save draft* / *Publish*. The editor stores Markdown, so published content stays plain text. Every font family in the toolbar loads from Google Fonts on demand (`web/src/lib/fonts.ts`), so the chosen face is the face shown; tables render as real `<table>/<tbody>/<tr>/<th>/<td>` with hairline borders and a header row, and a row/column menu follows the caret.
 | **Extras** | Toasts (Sonner), skeleton loaders, empty states, responsive down to mobile, settings audit trail + activity log. |
 
@@ -172,6 +202,7 @@ POST /linked-apps/:id/test                                 (reprove a stored key
 GET/PUT  /settings/publish · GET /settings/publish/preview?days=N   (publishing policy)
 GET  /settings/endpoint                                            (hosting + MCP URL)
 GET/POST /settings/api-keys · POST /settings/api-keys/:id/rotate · DELETE /settings/api-keys/:id
+PUT  /settings/api-keys/rotation                 (window for new keys: 1w · 1m · 3m · 6m · 1y · never)
 GET/POST /settings/mcp · PATCH/DELETE /settings/mcp/:id · POST /settings/mcp/:id/ping
 GET  /activity
 ```

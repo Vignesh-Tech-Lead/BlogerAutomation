@@ -1,10 +1,10 @@
 import express from "express";
 import { sql, nowIso } from "./db.js";
-import { addDays, createApiSecret, encryptCredential, newId, sha256 } from "./security.js";
+import { createApiSecret, encryptCredential, newId, sha256 } from "./security.js";
 import { APPLICATION_LIBRARY, FOREM_ACCEPT, libraryEntry } from "./library.js";
 import { appApiForKey, normaliseBaseUrl, publishArticle, testApplication, unpublishArticle } from "./forem.js";
 import {
-    API_KEY_ROTATION_DAYS,
+    API_KEY_ROTATION_CHOICES,
     annotateKey,
     backfillRecycleDates,
     computeUnpublishAt,
@@ -16,7 +16,12 @@ import {
     logSettingsAudit,
     normalizePublishSettings,
     restampUnpublishDates,
+    resolveRotation,
+    rotationChoice,
+    rotationExpiry,
+    rotationPhrase,
     runRecycleSweep,
+    saveApiRotation,
     savePublishSettings,
     sweepApiKeys,
 } from "./policy.js";
@@ -870,7 +875,7 @@ api.get(
     "/settings/api-keys",
     asyncRoute(async (req, res) => {
         const settings = await getApiSettings(req.user.id);
-        res.json({ keys: await sweepApiKeys(req.user.id, settings), settings });
+        res.json({ keys: await sweepApiKeys(req.user.id, settings), settings, choices: API_KEY_ROTATION_CHOICES });
     }),
 );
 
@@ -882,15 +887,43 @@ api.post(
         const name = String(req.body?.name || "").trim();
         if (name.length < 3) throw httpError(400, "Give the key a name of at least 3 characters.");
         const scopes = Array.isArray(req.body?.scopes) ? req.body.scopes : String(req.body?.scopes || "").split(",").filter(Boolean);
+        // The window is chosen per key; without one, the workspace default applies.
+        const rotation = resolveRotation(req.body?.rotation, settings.rotation);
+        const choice = rotationChoice(rotation);
+        const expiresAt = rotationExpiry(rotation)?.toISOString() ?? null;
         const { prefix, secret, hash } = createApiSecret();
         const id = newId("key");
-        const expiresAt = addDays(new Date(), API_KEY_ROTATION_DAYS).toISOString();
         await sql`
-            INSERT INTO api_keys (id, user_id, name, prefix, secret_hash, scopes, created_at, expires_at, revoked_at)
-            VALUES (${id}, ${userId}, ${name}, ${prefix}, ${hash}, ${scopes.join(",")}, ${nowIso()}, ${expiresAt}, ${null})`;
-        await logActivity(userId, "apikey", `Created API key “${name}”. Rotation in ${API_KEY_ROTATION_DAYS} days.`);
+            INSERT INTO api_keys (id, user_id, name, prefix, secret_hash, scopes, created_at, expires_at, revoked_at, rotation)
+            VALUES (${id}, ${userId}, ${name}, ${prefix}, ${hash}, ${scopes.join(",")}, ${nowIso()}, ${expiresAt}, ${null},
+                ${choice.id})`;
+        await logActivity(
+            userId,
+            "apikey",
+            `Created API key “${name}”. It ${rotationPhrase(rotation)}` +
+                (expiresAt ? ` — next rotation ${new Date(expiresAt).toLocaleDateString()}.` : "."),
+        );
         const [key] = await sql`SELECT * FROM api_keys WHERE id = ${id}`;
         res.status(201).json({ key: annotateKey(key, settings), secret });
+    }),
+);
+
+/**
+ * The rotation window new keys are created with. Changing it never moves a key
+ * that already exists — each key keeps the expiry it was issued with.
+ */
+api.put(
+    "/settings/api-keys/rotation",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const previous = await getApiSettings(userId);
+        const settings = await saveApiRotation(userId, req.body?.rotation);
+        if (previous.rotation !== settings.rotation) {
+            const summary = `New API keys rotate ${rotationPhrase(settings.rotation).replace("rotates ", "")} (was ${rotationPhrase(previous.rotation).replace("rotates ", "")})`;
+            await logSettingsAudit(userId, "apikeys", summary);
+            await logActivity(userId, "settings", `${summary}. Existing keys keep their own dates.`);
+        }
+        res.json({ settings });
     }),
 );
 
@@ -902,13 +935,22 @@ api.post(
         const rows = await sql`SELECT * FROM api_keys WHERE user_id = ${userId} AND id = ${req.params.id} LIMIT 1`;
         const key = rows[0];
         if (!key) throw httpError(404, "That API key does not exist.");
+        // Rotating restarts the same window the key was created with, unless the
+        // caller asks for a different one. "Never" keys stay without an expiry.
+        const rotation = resolveRotation(req.body?.rotation, key.rotation, settings.rotation);
+        const choice = rotationChoice(rotation);
+        const expiresAt = rotationExpiry(rotation)?.toISOString() ?? null;
         const { prefix, secret, hash } = createApiSecret();
-        const expiresAt = addDays(new Date(), API_KEY_ROTATION_DAYS).toISOString();
         await sql`
             UPDATE api_keys SET prefix = ${prefix}, secret_hash = ${hash}, created_at = ${nowIso()},
-                expires_at = ${expiresAt}, revoked_at = NULL
+                expires_at = ${expiresAt}, revoked_at = NULL, rotation = ${choice.id}
             WHERE id = ${key.id}`;
-        await logActivity(userId, "apikey", `Rotated API key “${key.name}”.`);
+        await logActivity(
+            userId,
+            "apikey",
+            `Rotated API key “${key.name}”. It ${rotationPhrase(rotation)}` +
+                (expiresAt ? ` — next rotation ${new Date(expiresAt).toLocaleDateString()}.` : "."),
+        );
         const [updated] = await sql`SELECT * FROM api_keys WHERE id = ${key.id}`;
         res.json({ key: annotateKey(updated, settings), secret });
     }),
