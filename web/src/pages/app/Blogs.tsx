@@ -8,7 +8,7 @@ import {
     ClockRewind,
     Edit04,
     Eye,
-    FilterLines,
+    Sliders01,
     Plus,
     RefreshCw03,
     SearchLg,
@@ -56,9 +56,7 @@ export const Blogs = () => {
     return (
         <div className="space-y-5">
             <PageHeader
-                eyebrow="Content"
                 title="Blogs"
-                description="Everything in your editorial pipeline: published, scheduled, drafts and recycled pieces. Filter, search and act in place."
                 actions={
                     <Button color="primary" size="sm" onClick={() => setNewPost(true)}>
                         <Plus className="size-4" data-icon /> New post
@@ -107,7 +105,6 @@ export const Blogs = () => {
                     <EmptyState
                         icon={<BookOpen01 className="size-5" />}
                         title="No posts match this view"
-                        description="Try a different filter, or start something new. Publishing a post starts its recycle clock automatically."
                         action={
                             <Button color="primary" size="sm" onClick={() => setNewPost(true)}>
                                 <Plus className="size-4" data-icon /> Create post
@@ -120,7 +117,7 @@ export const Blogs = () => {
                     {featured ? (
                         <Card className="overflow-hidden">
                             <div className="grid md:grid-cols-[1.1fr_1fr]">
-                                <div className={cx("relative min-h-[190px] bg-gradient-to-br", coverGradients[featured.cover] ?? coverGradients.violet)}>
+                                <div className={cx("relative min-h-[190px]", coverGradients[featured.cover] ?? coverGradients.violet)}>
                                     <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_15%,rgba(255,255,255,.5),transparent_45%)]" />
                                     <div className="relative flex h-full flex-col justify-between p-5">
                                         <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-white/85 px-2.5 py-1 text-xs font-semibold text-[#42307d] backdrop-blur">
@@ -163,7 +160,7 @@ export const Blogs = () => {
                     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                         {grouped.map((post) => (
                             <Card key={post.id} className="group flex flex-col overflow-hidden transition hover:-translate-y-0.5 hover:shadow-lg">
-                                <div className={cx("relative h-32 bg-gradient-to-br", coverGradients[post.cover] ?? coverGradients.violet)}>
+                                <div className={cx("relative h-32", coverGradients[post.cover] ?? coverGradients.violet)}>
                                     <div className="absolute inset-0 bg-[radial-gradient(circle_at_75%_20%,rgba(255,255,255,.45),transparent_45%)]" />
                                     <div className="absolute left-3 top-3">
                                         <StatusPill status={post.status} className="bg-white/90 ring-0 backdrop-blur" />
@@ -203,22 +200,11 @@ export const Blogs = () => {
                 </>
             )}
 
-            <Card className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-[#f9f5ff] to-[#fdf2fa] p-4">
-                <div className="flex items-center gap-3">
-                    <span className="flex size-9 items-center justify-center rounded-lg bg-white text-[#7f56d9] shadow-xs">
-                        <FilterLines className="size-4.5" />
-                    </span>
-                    <div>
-                        <p className="text-sm font-semibold text-primary">How recycling works</p>
-                        <p className="text-xs text-tertiary">
-                            Published posts are removed from your platform automatically when the recycle period you set in Settings is reached.
-                        </p>
-                    </div>
-                </div>
+            <div className="flex justify-end">
                 <Button size="sm" color="secondary" onClick={() => navigate("/settings?tab=recycle")}>
-                    <Send01 className="size-4" data-icon /> Set recycle period
+                    <Sliders01 className="size-4" data-icon /> Recycle period
                 </Button>
-            </Card>
+            </div>
 
             <NewPostModal isOpen={newPost} onClose={() => setNewPost(false)} />
         </div>

@@ -60,7 +60,7 @@ export const NewPostModal = ({ isOpen, onClose }: { isOpen: boolean; onClose: ()
             isOpen={isOpen}
             onClose={onClose}
             title="Create a new post"
-            description="Drafts are private until you publish. Publishing starts the recycle clock."
+            description=""
             footer={
                 <>
                     <Button color="secondary" size="sm" onClick={onClose}>
@@ -133,7 +133,7 @@ export const NewPostModal = ({ isOpen, onClose }: { isOpen: boolean; onClose: ()
                                 aria-label={`Cover ${key}`}
                                 onClick={() => setCover(key)}
                                 className={cx(
-                                    "size-8 rounded-lg bg-gradient-to-br ring-2 ring-offset-2 transition",
+                                    "size-8 rounded-lg ring-2 ring-offset-2 transition",
                                     coverGradients[key],
                                     cover === key ? "ring-[#7f56d9]" : "ring-transparent",
                                 )}

@@ -101,9 +101,7 @@ export const MyBlogs = () => {
     return (
         <div className="space-y-5">
             <PageHeader
-                eyebrow="Workspace"
                 title="My Blogs"
-                description="Your personal library. Publish, recycle, restore or edit any post — the recycle date is recalculated every time you publish."
                 actions={
                     <>
                         <Button color="secondary" size="sm" onClick={load}>
@@ -124,10 +122,10 @@ export const MyBlogs = () => {
                     { key: "recycled", label: "Recycled", tone: "warning", icon: ClockRewind },
                 ].map((item) => {
                     const palette: Record<string, string> = {
-                        success: "from-[#ecfdf3] to-white text-[#067647]",
-                        blue: "from-[#eff8ff] to-white text-[#175cd3]",
-                        gray: "from-[#f9fafb] to-white text-[#344054]",
-                        warning: "from-[#fffcf5] to-white text-[#b54708]",
+                        success: "bg-[#ecfdf3] text-[#067647]",
+                        blue: "bg-[#eff8ff] text-[#175cd3]",
+                        gray: "bg-[#f9fafb] text-[#344054]",
+                        warning: "bg-[#fffcf5] text-[#b54708]",
                     };
                     return (
                         <button
@@ -135,7 +133,7 @@ export const MyBlogs = () => {
                             type="button"
                             onClick={() => setTab(item.key as typeof tab)}
                             className={cx(
-                                "card-soft flex items-center gap-3 rounded-xl border bg-gradient-to-br p-4 text-left transition hover:-translate-y-0.5",
+                                "card-soft flex items-center gap-3 rounded-lg border p-4 text-left transition",
                                 palette[item.tone],
                                 tab === item.key ? "border-brand-300 ring-2 ring-brand/20" : "border-secondary",
                             )}
@@ -185,7 +183,6 @@ export const MyBlogs = () => {
                     <EmptyState
                         icon={<BookOpen01 className="size-5" />}
                         title="Nothing here yet"
-                        description="Posts you create appear in this list with their recycle countdown."
                         action={
                             <Button size="sm" color="primary" onClick={() => setNewPost(true)}>
                                 <Plus className="size-4" data-icon /> New post
@@ -201,7 +198,7 @@ export const MyBlogs = () => {
                                     onClick={() => setSelected(post)}
                                     className="flex min-w-0 flex-1 items-center gap-3 text-left"
                                 >
-                                    <span className={cx("size-11 shrink-0 rounded-lg bg-gradient-to-br", coverGradients[post.cover] ?? coverGradients.violet)} />
+                                    <span className={cx("size-11 shrink-0 rounded-lg", coverGradients[post.cover] ?? coverGradients.violet)} />
                                     <div className="min-w-0">
                                         <p className="truncate text-sm font-semibold text-primary">{post.title}</p>
                                         <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-tertiary">

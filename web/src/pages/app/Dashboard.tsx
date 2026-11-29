@@ -134,9 +134,7 @@ export const Dashboard = () => {
     return (
         <div className="space-y-6">
             <PageHeader
-                eyebrow={`${greeting}, ${data.user.name.split(" ")[0]}`}
-                title="Your publishing command centre"
-                description="Track what is live, what is about to be recycled, and what your automations did while you were away."
+                title={greeting}
                 actions={
                     <>
                         <Button color="secondary" size="sm" onClick={() => navigate("/settings?tab=recycle")}>
@@ -150,43 +148,29 @@ export const Dashboard = () => {
             />
 
             {/* ---------------- Hero ---------------- */}
-            <div className="relative overflow-hidden rounded-2xl bg-[#1c1338] p-6 sm:p-7">
-                <div className="absolute inset-0 bg-gradient-to-br from-[#42307d] via-[#6941c6] to-[#c11574]" />
-                <div className="bg-mesh absolute inset-0 opacity-20 mix-blend-screen" />
-                <div className="absolute -right-10 -top-16 size-72 rounded-full bg-[#f670c7] opacity-25 blur-3xl" />
-                <div className="absolute -bottom-24 left-1/3 size-72 rounded-full bg-[#2ed3b7] opacity-20 blur-3xl" />
-
-                <div className="relative grid gap-6 lg:grid-cols-[1.4fr_1fr]">
+            <div className="rounded-lg border border-secondary bg-primary p-5">
+                <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
                     <div>
-                        <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-medium text-white/90 backdrop-blur">
-                            <span className="size-1.5 animate-pulse rounded-full bg-[#6ce9a6]" />
-                            Recycle engine running · checks every minute
-                        </span>
-                        <h2 className="mt-3 max-w-xl text-display-xs font-semibold tracking-[-0.02em] text-white">
-                            Every published post leaves your platform after{" "}
-                            <span className="bg-gradient-to-r from-[#fef0c7] to-[#f9d5f2] bg-clip-text text-transparent">{period} days</span>.
+                        <p className="text-xs font-semibold uppercase tracking-[0.1em] text-quaternary">Recycle period</p>
+                        <h2 className="mt-1.5 text-lg font-semibold text-primary">
+                            {period} days
+                            {nextDue ? ` · next removal ${formatDate(nextDue.unpublish_at)}` : ""}
                         </h2>
-                        <p className="mt-2 max-w-xl text-sm text-white/70">
-                            {nextDue
-                                ? `Next removal: “${nextDue.title}” on ${formatDate(nextDue.unpublish_at)} — ${nextDue.days_left} day(s) left.`
-                                : "Nothing is close to its recycle date. Everything you published has room to breathe."}
+                        <p className="mt-1 text-sm text-tertiary">
+                            {nextDue ? `“${nextDue.title}” · ${nextDue.days_left} day(s) left` : "Nothing scheduled for removal"}
                         </p>
-                        <div className="mt-5 flex flex-wrap items-center gap-2.5">
-                            <Button color="primary" size="sm" className="bg-white! text-[#42307d]! ring-0! hover:bg-white/90!" onClick={() => navigate("/settings?tab=recycle")}>
-                                <ClockRewind className="size-4" data-icon /> Change recycle period
+                        <div className="mt-4 flex flex-wrap items-center gap-2">
+                            <Button color="secondary" size="sm" onClick={() => navigate("/settings?tab=recycle")}>
+                                <ClockRewind className="size-4" data-icon /> Change period
                             </Button>
-                            <button
-                                type="button"
-                                onClick={() => navigate("/my-blogs?status=recycled")}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 px-3 py-2 text-sm font-semibold text-white transition hover:bg-white/10"
-                            >
-                                Review recycled ({stats.recycled}) <ArrowRight className="size-4" />
-                            </button>
+                            <Button color="secondary" size="sm" onClick={() => navigate("/my-blogs?status=recycled")}>
+                                Recycled ({stats.recycled}) <ArrowRight className="size-4" data-icon />
+                            </Button>
                         </div>
                     </div>
 
-                    <div className="rounded-xl border border-white/15 bg-white/10 p-4 backdrop-blur-md">
-                        <p className="text-xs font-semibold uppercase tracking-wide text-white/60">Recycle pipeline</p>
+                    <div className="rounded-lg border border-secondary bg-secondary_alt p-4">
+                        <p className="text-xs font-semibold uppercase tracking-[0.1em] text-quaternary">Pipeline</p>
                         <div className="mt-3 space-y-3">
                             {[
                                 { label: "Live on your platform", value: stats.published, tone: "bg-[#6ce9a6]" },
@@ -230,7 +214,6 @@ export const Dashboard = () => {
                     icon={Eye}
                     tone="blue"
                     trend={{ value: "+12.4%", positive: true }}
-                    hint="vs last month"
                     spark={data.trend.slice(-10).map((day) => day.views)}
                 />
                 <StatCard
@@ -256,7 +239,6 @@ export const Dashboard = () => {
                 <Card className="lg:col-span-2">
                     <CardHeader
                         title="Publishing vs recycling"
-                        subtitle={`Volume over the last ${range} days`}
                         action={
                             <div className="flex rounded-lg border border-secondary p-0.5">
                                 {[7, 14].map((value) => (
@@ -363,7 +345,6 @@ export const Dashboard = () => {
                 <Card className="lg:col-span-2">
                     <CardHeader
                         title="Recycle countdown"
-                        subtitle={`Posts are removed from your platform ${period} days after they are published`}
                         action={
                             <Button color="secondary" size="xs" onClick={() => navigate("/settings?tab=recycle")}>
                                 Policy
@@ -379,7 +360,7 @@ export const Dashboard = () => {
                                 const tone = post.days_left != null && post.days_left <= 3 ? "orange" : post.days_left != null && post.days_left <= 10 ? "pink" : "brand";
                                 return (
                                     <div key={post.id} className="flex flex-wrap items-center gap-3 px-5 py-3.5">
-                                        <span className={cx("size-9 shrink-0 rounded-lg bg-gradient-to-br", coverGradients[post.cover] ?? coverGradients.violet)} />
+                                        <span className={cx("size-9 shrink-0 rounded-lg", coverGradients[post.cover] ?? coverGradients.violet)} />
                                         <div className="min-w-0 flex-1">
                                             <p className="truncate text-sm font-semibold text-primary">{post.title}</p>
                                             <p className="text-xs text-tertiary">
@@ -465,7 +446,7 @@ export const Dashboard = () => {
                                     <tr key={post.id} className="group hover:bg-primary_hover">
                                         <td className="px-5 py-3">
                                             <div className="flex items-center gap-2.5">
-                                                <span className={cx("size-8 shrink-0 rounded-md bg-gradient-to-br", coverGradients[post.cover] ?? coverGradients.violet)} />
+                                                <span className={cx("size-8 shrink-0 rounded-md", coverGradients[post.cover] ?? coverGradients.violet)} />
                                                 <div className="min-w-0">
                                                     <p className="max-w-[240px] truncate text-sm font-semibold text-primary">{post.title}</p>
                                                     <p className="text-xs text-tertiary">
@@ -564,7 +545,7 @@ export const Dashboard = () => {
                     </Card>
 
                     <Card className="overflow-hidden">
-                        <div className="relative bg-gradient-to-br from-[#ecfdf3] to-[#f0fdf9] p-4">
+                        <div className="bg-secondary_alt p-4">
                             <div className="flex items-center gap-2">
                                 <Calendar className="size-4 text-[#079455]" />
                                 <p className="text-sm font-semibold text-[#067647]">Next platform purge</p>

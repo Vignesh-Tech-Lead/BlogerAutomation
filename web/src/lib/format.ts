@@ -65,15 +65,19 @@ export function useCopy(timeout = 1600) {
     };
 }
 
+/**
+ * Flat cover tints. Solid, muted surfaces only — the design is flat, so these are
+ * single-colour swatches rather than gradients.
+ */
 export const coverGradients: Record<string, string> = {
-    violet: "from-[#7f56d9] via-[#b692f6] to-[#f4ebff]",
-    blue: "from-[#1570ef] via-[#53b1fd] to-[#d1e9ff]",
-    purple: "from-[#9e77ed] via-[#dd2590] to-[#fce7f6]",
-    teal: "from-[#0e9384] via-[#2ed3b7] to-[#ccfbef]",
-    indigo: "from-[#444ce7] via-[#8098f9] to-[#e0eaff]",
-    orange: "from-[#dc6803] via-[#fdb022] to-[#fef0c7]",
-    pink: "from-[#dd2590] via-[#f670c7] to-[#fce7f6]",
-    slate: "from-[#475467] via-[#98a2b3] to-[#f2f4f7]",
+    violet: "bg-[#efeafe]",
+    blue: "bg-[#e8f1fd]",
+    purple: "bg-[#fbeaf5]",
+    teal: "bg-[#e4f7f3]",
+    indigo: "bg-[#eaecfd]",
+    orange: "bg-[#fdf1e3]",
+    pink: "bg-[#fbe9f3]",
+    slate: "bg-[#eef0f3]",
 };
 
 export const coverKeys = Object.keys(coverGradients);

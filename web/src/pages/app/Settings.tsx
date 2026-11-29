@@ -41,11 +41,11 @@ import { cx } from "@/utils/cx";
 
 type Tab = "account" | "recycle" | "mcp" | "api";
 
-const TABS: { key: Tab; label: string; description: string; icon: typeof Shield01 }[] = [
-    { key: "account", label: "Account", description: "Profile and people", icon: User01 },
-    { key: "recycle", label: "API recycle period", description: "When posts leave your platform", icon: ClockRewind },
-    { key: "mcp", label: "MCP servers", description: "Tools your agents can call", icon: Server01 },
-    { key: "api", label: "API keys", description: "Machine access + rotation", icon: Key01 },
+const TABS: { key: Tab; label: string; icon: typeof Shield01 }[] = [
+    { key: "account", label: "Account", icon: User01 },
+    { key: "recycle", label: "API recycle period", icon: ClockRewind },
+    { key: "mcp", label: "MCP servers", icon: Server01 },
+    { key: "api", label: "API keys", icon: Key01 },
 ];
 
 export const Settings = () => {
@@ -66,9 +66,7 @@ export const Settings = () => {
     return (
         <div className="space-y-6">
             <PageHeader
-                eyebrow="Configuration"
                 title="Settings"
-                description="Manage your profile, invite people, connect MCP servers and decide how long a published post stays on your platform."
             />
 
             <div className="grid gap-5 lg:grid-cols-[260px_1fr]">
@@ -91,18 +89,9 @@ export const Settings = () => {
                             >
                                 <item.icon className="size-4" />
                             </span>
-                            <span className="min-w-0">
-                                <span className="block text-sm font-semibold">{item.label}</span>
-                                <span className="block truncate text-xs text-tertiary">{item.description}</span>
-                            </span>
+                            <span className="block text-sm font-semibold">{item.label}</span>
                         </button>
                     ))}
-                    <div className="mt-2 rounded-xl bg-gradient-to-br from-[#f9f5ff] to-[#fdf2fa] p-3">
-                        <p className="text-xs font-semibold text-[#6941c6]">Recycle period</p>
-                        <p className="mt-0.5 text-[11px] leading-4 text-[#6941c6]/80">
-                            The day a published post reaches this period it is removed from your platform automatically.
-                        </p>
-                    </div>
                 </nav>
 
                 <div className="min-w-0">
@@ -219,7 +208,7 @@ const AccountTab = () => {
             <Card>
                 <CardHeader
                     title="People"
-                    subtitle="Accounts are invite-only. Invites are sent by Supabase Auth."
+                    subtitle=""
                     action={
                         <span className={cx("rounded-full px-2.5 py-1 text-xs font-semibold", invitesEnabled ? "bg-success-50 text-success-700" : "bg-warning-50 text-warning-700")}>
                             {invitesEnabled ? "Invites enabled" : "Invites need a service key"}
@@ -323,26 +312,19 @@ const RecycleTab = () => {
 
     return (
         <div className="space-y-5">
-            <Card className="overflow-hidden">
-                <div className="relative bg-gradient-to-br from-[#42307d] via-[#6941c6] to-[#c11574] p-5">
-                    <div className="bg-mesh absolute inset-0 opacity-20 mix-blend-screen" />
-                    <div className="relative flex flex-wrap items-end justify-between gap-4">
-                        <div>
-                            <p className="text-xs font-semibold uppercase tracking-wide text-white/60">API recycle period</p>
-                            <h3 className="mt-1 text-display-xs font-semibold text-white">
-                                {days} <span className="text-lg font-medium text-white/70">days</span>
-                            </h3>
-                            <p className="mt-1 max-w-lg text-sm text-white/70">
-                                A published post is removed from your platform the day it reaches this period. The clock starts the moment it goes live.
-                            </p>
-                        </div>
-                        <div className="rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-right backdrop-blur">
-                            <p className="text-[11px] uppercase tracking-wide text-white/60">Removal day</p>
-                            <p className="text-sm font-semibold text-white">
-                                {new Date(Date.now() + days * 86400000).toLocaleDateString("en-US", { month: "long", day: "numeric" })}
-                            </p>
-                            <p className="text-[11px] text-white/60">for posts published today</p>
-                        </div>
+            <Card>
+                <div className="flex flex-wrap items-end justify-between gap-4 p-5">
+                    <div>
+                        <p className="text-xs font-semibold uppercase tracking-[0.1em] text-quaternary">Recycle period</p>
+                        <h3 className="mt-1 text-2xl font-semibold text-primary">
+                            {days} <span className="text-base font-medium text-tertiary">days</span>
+                        </h3>
+                    </div>
+                    <div className="rounded-lg border border-secondary bg-secondary_alt px-3 py-2 text-right">
+                        <p className="text-[11px] uppercase tracking-[0.08em] text-quaternary">Removal day</p>
+                        <p className="text-sm font-semibold text-primary">
+                            {new Date(Date.now() + days * 86400000).toLocaleDateString("en-US", { month: "long", day: "numeric" })}
+                        </p>
                     </div>
                 </div>
 
@@ -351,7 +333,7 @@ const RecycleTab = () => {
                         <div className="flex flex-wrap items-end justify-between gap-3">
                             <div>
                                 <Label htmlFor="recycle-days">Recycle period (days)</Label>
-                                <p className="mt-0.5 text-xs text-tertiary">Anywhere from 1 to 365 days. Shorter windows keep your platform leaner.</p>
+                                <p className="mt-0.5 text-xs text-tertiary"></p>
                             </div>
                             <div className="w-28">
                                 <Input
@@ -542,7 +524,7 @@ const McpTab = () => {
             <Card>
                 <CardHeader
                     title="MCP servers"
-                    subtitle="Register Model Context Protocol servers to expose tools to your automation agents."
+                    subtitle=""
                     action={
                         <Button size="sm" color="primary" onClick={() => setOpen(true)}>
                             <Zap className="size-4" data-icon /> Register server
@@ -756,7 +738,7 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
 
     return (
         <div className="space-y-5">
-            <Card className="bg-gradient-to-br from-[#f9f5ff] to-white">
+            <Card>
                 <div className="flex flex-wrap items-center justify-between gap-4 p-5">
                     <div className="flex items-start gap-3">
                         <span className={cx("flex size-10 items-center justify-center rounded-lg", tones.brand.icon)}>
@@ -764,10 +746,7 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
                         </span>
                         <div>
                             <p className="text-sm font-semibold text-primary">API recycle period · {settings?.recycle_period_days ?? "–"} days</p>
-                            <p className="text-xs text-tertiary">
-                                Every key expires at the end of this period and is flagged for rotation before then. The same window controls when published
-                                posts leave your platform.
-                            </p>
+                            <p className="text-xs text-tertiary">Keys expire at the end of this period.</p>
                         </div>
                     </div>
                     <Button size="sm" color="secondary" onClick={onRecycleTab}>
@@ -779,7 +758,7 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
             <Card>
                 <CardHeader
                     title="API keys"
-                    subtitle="Machine-to-machine access for MCP clients, sync workers and scripts."
+                    subtitle=""
                     action={
                         <Button size="sm" color="primary" onClick={() => setOpen(true)}>
                             <Key01 className="size-4" data-icon /> Create key
@@ -916,7 +895,7 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
                     </div>
                     <div className="flex items-start gap-2 rounded-xl bg-warning-50 p-3 text-xs text-warning-700">
                         <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                        Keys are stored hashed. Rotate at least once per recycle period and revoke anything unused.
+                        Keys are stored hashed.
                     </div>
                 </div>
             </Modal>

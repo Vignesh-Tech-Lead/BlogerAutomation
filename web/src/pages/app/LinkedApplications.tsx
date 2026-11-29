@@ -86,9 +86,7 @@ export const LinkedApplications = () => {
     return (
         <div className="space-y-5">
             <PageHeader
-                eyebrow="Integrations"
-                title="Linked Application"
-                description="Connect the platforms your posts are published to. Everything flagged for auto-publish receives the post the moment it goes live."
+                title="Linked Applications"
                 actions={
                     <Button color="primary" size="sm" onClick={() => setConnectOpen(true)}>
                         <Plus className="size-4" data-icon /> Connect application
@@ -125,7 +123,6 @@ export const LinkedApplications = () => {
                     <EmptyState
                         icon={<Link01 className="size-5" />}
                         title="No applications linked yet"
-                        description="Connect WordPress, Medium, Dev.to or LinkedIn to start syndicating automatically."
                         action={
                             <Button color="primary" size="sm" onClick={() => setConnectOpen(true)}>
                                 <Plus className="size-4" data-icon /> Connect application
@@ -175,7 +172,7 @@ export const LinkedApplications = () => {
                                 {app.status === "attention" ? (
                                     <div className="flex items-start gap-2 rounded-xl border border-warning-200 bg-warning-50 p-3 text-xs text-warning-700">
                                         <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                                        This connection needs re-authentication before it can publish again.
+                                        Re-authentication required.
                                     </div>
                                 ) : null}
 
@@ -202,31 +199,6 @@ export const LinkedApplications = () => {
                 </div>
             )}
 
-            <Card>
-                <CardHeader title="How syndication fits the recycle period" subtitle="What happens on publish day and on recycle day" />
-                <div className="grid gap-4 p-5 md:grid-cols-2">
-                    <div className="rounded-xl border border-success-200 bg-success-50/60 p-4">
-                        <p className="flex items-center gap-2 text-sm font-semibold text-success-700">
-                            <Send01 className="size-4" /> On publish
-                        </p>
-                        <ul className="mt-2 space-y-1.5 text-sm text-success-700/90">
-                            <li>• Post goes live on your platform immediately.</li>
-                            <li>• Every auto-publish app receives it.</li>
-                            <li>• Recycle date = publish date + recycle period.</li>
-                        </ul>
-                    </div>
-                    <div className="rounded-xl border border-warning-200 bg-warning-50/60 p-4">
-                        <p className="flex items-center gap-2 text-sm font-semibold text-warning-700">
-                            <RefreshCw03 className="size-4" /> On recycle day
-                        </p>
-                        <ul className="mt-2 space-y-1.5 text-sm text-warning-700/90">
-                            <li>• Post is removed from your platform automatically.</li>
-                            <li>• Syndicated copies are unlinked from your workspace.</li>
-                            <li>• The post stays in My Blogs and can be restored.</li>
-                        </ul>
-                    </div>
-                </div>
-            </Card>
 
             <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
                 <div className="flex items-center gap-3">
@@ -234,7 +206,7 @@ export const LinkedApplications = () => {
                         <Settings01 className="size-4.5" />
                     </span>
                     <p className="text-sm text-secondary">
-                        Need a platform that is not listed? Register an MCP server or use the REST API with an API key.
+                        
                     </p>
                 </div>
                 <div className="flex gap-2">
@@ -251,7 +223,6 @@ export const LinkedApplications = () => {
                 isOpen={connectOpen}
                 onClose={() => setConnectOpen(false)}
                 title="Connect an application"
-                description="Simulated OAuth handshake — in production this opens the platform's consent screen."
                 footer={
                     <>
                         <Button color="secondary" size="sm" onClick={() => setConnectOpen(false)}>
@@ -298,7 +269,7 @@ export const LinkedApplications = () => {
                     </div>
                     <div className="flex items-start gap-2 rounded-xl bg-secondary/60 p-3 text-xs text-tertiary">
                         <ArrowUpRight className="mt-0.5 size-3.5" />
-                        BlogFlow requests publish and read scopes only. You can revoke access at any time.
+                        
                     </div>
                 </div>
             </Modal>

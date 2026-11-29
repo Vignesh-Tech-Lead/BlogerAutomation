@@ -35,7 +35,6 @@ export const StatCard = ({
     const max = Math.max(...(spark ?? [1]), 1);
     return (
         <div className="card-soft group relative overflow-hidden rounded-2xl border border-secondary bg-primary p-5">
-            <div className={cx("pointer-events-none absolute inset-x-0 -top-24 h-40 bg-gradient-to-b opacity-70 blur-2xl", t.wash)} />
             <div className="relative flex items-start justify-between gap-3">
                 <div>
                     <p className="text-sm font-medium text-tertiary">{label}</p>
