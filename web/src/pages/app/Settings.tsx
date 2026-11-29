@@ -214,7 +214,7 @@ const AccountTab = () => {
                     title="People"
                     subtitle=""
                     action={
-                        <span className={cx("rounded-full px-2.5 py-1 text-xs font-semibold", invitesEnabled ? "bg-success-50 text-success-700" : "bg-warning-50 text-warning-700")}>
+                        <span className={cx("rounded-full px-2.5 py-1 text-xs font-semibold", invitesEnabled ? "bg-[#eef1f4] text-[#1f2933]" : "bg-[#f5f6f7] text-[#1f2933]")}>
                             {invitesEnabled ? "Invites enabled" : "Invites need a service key"}
                         </span>
                     }
@@ -235,7 +235,7 @@ const AccountTab = () => {
                         </Button>
                     </div>
                     {!invitesEnabled ? (
-                        <p className="text-xs text-warning-700">
+                        <p className="text-xs text-[#1f2933]">
                             Set <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code> on the server so the app can send invites.
                         </p>
                     ) : null}
@@ -407,7 +407,7 @@ const RecycleTab = () => {
                         </div>
                     </div>
 
-                    <div className="flex items-start gap-2 rounded-xl border border-blue-light-200 bg-blue-light-50 p-3 text-xs text-blue-light-700">
+                    <div className="flex items-start gap-2 rounded-xl border border-[#dfe3e8] bg-[#f5f6f7] p-3 text-xs text-[#1f2933]">
                         <InfoIcon className="mt-0.5 size-4 shrink-0" />
                         <p>
                             Saving a new period re-stamps every live post. Posts already past the new period are removed immediately by the next sweep
@@ -470,9 +470,9 @@ const RecycleTab = () => {
                                         </TableCell>
                                         <TableCell sx={{ px: 20.0, py: 10.0 }}>
                                             {post.overdue ? (
-                                                <span className="rounded-full bg-error-50 px-2 py-0.5 text-xs font-semibold text-error-700">Removed on next sweep</span>
+                                                <span className="rounded-full bg-[#f7f1f1] px-2 py-0.5 text-xs font-semibold text-[#7f1d1d]">Removed on next sweep</span>
                                             ) : (
-                                                <span className="rounded-full bg-success-50 px-2 py-0.5 text-xs font-semibold text-success-700">Live</span>
+                                                <span className="rounded-full bg-[#eef1f4] px-2 py-0.5 text-xs font-semibold text-[#1f2933]">Live</span>
                                             )}
                                         </TableCell>
                                     </TableRow>
@@ -589,7 +589,7 @@ const McpTab = () => {
                                             toast.success(`${server.name} removed.`);
                                             load();
                                         }}
-                                        className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-error-50 hover:text-error-700"
+                                        className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-[#f7f1f1] hover:text-[#7f1d1d]"
                                         title="Remove"
                                     >
                                         <DeleteIcon className="size-4" />
@@ -815,7 +815,7 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
                                             type="button"
                                             onClick={() => revoke(key)}
                                             title="Revoke"
-                                            className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-error-50 hover:text-error-700"
+                                            className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-[#f7f1f1] hover:text-[#7f1d1d]"
                                         >
                                             <DeleteIcon className="size-4" />
                                         </button>
@@ -828,30 +828,30 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
             </Card>
 
             {secret ? (
-                <Card className="border-success-200 bg-success-50/50">
+                <Card className="border-[#dfe3e8] bg-[#f7f8f9]">
                     <div className="flex flex-wrap items-start justify-between gap-3 p-5">
                         <div className="min-w-0">
-                            <p className="flex items-center gap-2 text-sm font-semibold text-success-700">
+                            <p className="flex items-center gap-2 text-sm font-semibold text-[#1f2933]">
                                 <VerifiedUserIcon className="size-4" /> Copy your new secret now
                             </p>
-                            <p className="text-xs text-success-700/80">This is the only time the full key is shown.</p>
+                            <p className="text-xs text-[#1f2933]/80">This is the only time the full key is shown.</p>
                             <div className="mt-2 flex flex-wrap items-center gap-2">
                                 <code className="max-w-full overflow-x-auto rounded-lg border border-success-200 bg-white px-3 py-2 font-mono text-xs text-secondary">
                                     {reveal ? secret : `${secret.slice(0, 16)}${"•".repeat(24)}`}
                                 </code>
-                                <button type="button" onClick={() => setReveal((value) => !value)} className="rounded-md p-1.5 text-success-700 hover:bg-white">
+                                <button type="button" onClick={() => setReveal((value) => !value)} className="rounded-md p-1.5 text-[#1f2933] hover:bg-white">
                                     {reveal ? <VisibilityOffIcon className="size-4" /> : <VisibilityIcon className="size-4" />}
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => copy(secret)}
-                                    className="inline-flex items-center gap-1.5 rounded-md bg-white px-2 py-1 text-xs font-semibold text-success-700"
+                                    className="inline-flex items-center gap-1.5 rounded-md bg-white px-2 py-1 text-xs font-semibold text-[#1f2933]"
                                 >
                                     <ContentCopyIcon className="size-3.5" /> {copied ? "Copied" : "Copy"}
                                 </button>
                             </div>
                         </div>
-                        <button type="button" onClick={() => setSecret(null)} className="rounded-md p-1.5 text-success-700 hover:bg-white">
+                        <button type="button" onClick={() => setSecret(null)} className="rounded-md p-1.5 text-[#1f2933] hover:bg-white">
                             <CloseIcon className="size-4" />
                         </button>
                     </div>
@@ -895,7 +895,7 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
                             ))}
                         </div>
                     </div>
-                    <div className="flex items-start gap-2 rounded-xl bg-warning-50 p-3 text-xs text-warning-700">
+                    <div className="flex items-start gap-2 rounded-xl bg-[#f5f6f7] p-3 text-xs text-[#1f2933]">
                         <WarningAmberIcon className="mt-0.5 size-3.5 shrink-0" />
                         Keys are stored hashed.
                     </div>

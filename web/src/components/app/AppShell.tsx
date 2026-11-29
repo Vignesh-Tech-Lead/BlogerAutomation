@@ -25,7 +25,6 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { BrandWordmark } from "@/components/app/Brand";
 import { useAuth } from "@/lib/auth";
-import { NewPostModal } from "@/pages/app/NewPostModal";
 
 const NAV = [
     { to: "/dashboard", label: "Dashboard" },
@@ -49,7 +48,6 @@ export const AppShell = () => {
     const location = useLocation();
     const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
     const [mobileOpen, setMobileOpen] = useState(false);
-    const [newPostOpen, setNewPostOpen] = useState(false);
     const [search, setSearch] = useState("");
 
     const active = NAV.find((item) => location.pathname.startsWith(item.to));
@@ -97,7 +95,7 @@ export const AppShell = () => {
                                 variant="contained"
                                 size="small"
                                 startIcon={<AddIcon />}
-                                onClick={() => setNewPostOpen(true)}
+                                onClick={() => navigate("/blogs/new")}
                                 sx={{ display: { xs: "none", sm: "inline-flex" } }}
                             >
                                 New post
@@ -243,7 +241,7 @@ export const AppShell = () => {
                                     {item.label}
                                 </Button>
                             ))}
-                            <Button variant="contained" fullWidth startIcon={<AddIcon />} sx={{ mt: 1 }} onClick={() => setNewPostOpen(true)}>
+                            <Button variant="contained" fullWidth startIcon={<AddIcon />} sx={{ mt: 1 }} onClick={() => navigate("/blogs/new")}>
                                 New post
                             </Button>
                         </Box>
@@ -264,7 +262,6 @@ export const AppShell = () => {
                 </Container>
             </Box>
 
-            <NewPostModal isOpen={newPostOpen} onClose={() => setNewPostOpen(false)} />
         </Box>
     );
 };

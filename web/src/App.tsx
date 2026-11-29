@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from "@/lib/auth";
 import { LoginPage } from "@/pages/auth/LoginPage";
 import { Dashboard } from "@/pages/app/Dashboard";
 import { Blogs } from "@/pages/app/Blogs";
+import { CreateBlog } from "@/pages/app/CreateBlog";
 import { MyBlogs } from "@/pages/app/MyBlogs";
 import { LinkedApplications } from "@/pages/app/LinkedApplications";
 import { Settings } from "@/pages/app/Settings";
@@ -42,6 +43,7 @@ export const AppRoutes = () => (
                 <Route index element={<Navigate to="/dashboard" replace />} />
                 <Route path="dashboard" element={<Dashboard />} />
                 <Route path="blogs" element={<Blogs />} />
+                <Route path="blogs/new" element={<CreateBlog />} />
                 <Route path="my-blogs" element={<MyBlogs />} />
                 <Route path="linked-applications" element={<LinkedApplications />} />
                 <Route path="settings" element={<Settings />} />

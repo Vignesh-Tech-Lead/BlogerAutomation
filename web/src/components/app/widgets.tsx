@@ -3,16 +3,22 @@ import { cx } from "@/utils/cx";
 
 type Tone = "brand" | "blue" | "teal" | "orange" | "pink" | "indigo" | "green" | "gray";
 
-export const tones: Record<Tone, { icon: string; wash: string; bar: string; text: string; ring: string }> = {
-    brand: { icon: "bg-[#7f56d9] text-white", wash: "from-[#f4ebff] to-white", bar: "bg-[#7f56d9]", text: "text-[#6941c6]", ring: "ring-[#e9d7fe]" },
-    blue: { icon: "bg-[#1570ef] text-white", wash: "from-[#eff8ff] to-white", bar: "bg-[#1570ef]", text: "text-[#175cd3]", ring: "ring-[#d1e9ff]" },
-    teal: { icon: "bg-[#0e9384] text-white", wash: "from-[#f0fdf9] to-white", bar: "bg-[#0e9384]", text: "text-[#107569]", ring: "ring-[#ccfbef]" },
-    orange: { icon: "bg-[#dc6803] text-white", wash: "from-[#fffcf5] to-white", bar: "bg-[#dc6803]", text: "text-[#b54708]", ring: "ring-[#fef0c7]" },
-    pink: { icon: "bg-[#dd2590] text-white", wash: "from-[#fdf2fa] to-white", bar: "bg-[#dd2590]", text: "text-[#c11574]", ring: "ring-[#fce7f6]" },
-    indigo: { icon: "bg-[#444ce7] text-white", wash: "from-[#f5f8ff] to-white", bar: "bg-[#444ce7]", text: "text-[#3538cd]", ring: "ring-[#e0eaff]" },
-    green: { icon: "bg-[#079455] text-white", wash: "from-[#ecfdf3] to-white", bar: "bg-[#079455]", text: "text-[#067647]", ring: "ring-[#d1fadf]" },
-    gray: { icon: "bg-[#475467] text-white", wash: "from-[#f9fafb] to-white", bar: "bg-[#475467]", text: "text-[#344054]", ring: "ring-[#eaecf0]" },
+/**
+ * One classic palette for the whole app: ink on light surfaces, with the brand
+ * accent as the only colour. Every tone resolves to the same classic values so
+ * the screens read as a single material instead of a rainbow.
+ */
+const classic = {
+    icon: "bg-[#1f2933] text-white",
+    wash: "",
+    bar: "bg-[#1f2933]",
+    text: "text-[#1f2933]",
+    ring: "ring-[#e4e7ec]",
 };
+
+export const tones: Record<Tone, { icon: string; wash: string; bar: string; text: string; ring: string }> = Object.fromEntries(
+    (["brand", "blue", "teal", "orange", "pink", "indigo", "green", "gray"] as Tone[]).map((tone) => [tone, classic]),
+) as Record<Tone, { icon: string; wash: string; bar: string; text: string; ring: string }>;
 
 export const StatCard = ({
     label,
@@ -51,8 +57,8 @@ export const StatCard = ({
                             className={cx(
                                 "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset",
                                 trend.positive === false
-                                    ? "bg-error-50 text-error-700 ring-error-200"
-                                    : "bg-success-50 text-success-700 ring-success-200",
+                                    ? "bg-[#f7f1f1] text-[#7f1d1d] ring-error-200"
+                                    : "bg-[#eef1f4] text-[#1f2933] ring-success-200",
                             )}
                         >
                             {trend.value}

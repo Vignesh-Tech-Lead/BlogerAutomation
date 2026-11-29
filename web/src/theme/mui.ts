@@ -7,10 +7,14 @@ import { createTheme } from "@mui/material/styles";
  * colours), so the MUI migration keeps the visual identity while changing the
  * component library.
  */
+/**
+ * Classic ink: one dark neutral carries every primary action, focus ring and
+ * active marker. No violet, pink or orange accents anywhere in the UI.
+ */
 const brand = {
-    main: "#7f56d9",
-    dark: "#6941c6",
-    light: "#f4ebff",
+    main: "#1f2933",
+    dark: "#131a20",
+    light: "#eef0f2",
     contrastText: "#ffffff",
 };
 
@@ -19,11 +23,11 @@ export const theme = createTheme({
     palette: {
         mode: "light",
         primary: brand,
-        secondary: { main: "#344054", contrastText: "#ffffff" },
+        secondary: { main: "#475467", contrastText: "#ffffff" },
         error: { main: "#d92d20" },
-        warning: { main: "#dc6803" },
-        success: { main: "#079455" },
-        info: { main: "#1570ef" },
+        warning: { main: "#7f1d1d" },
+        success: { main: "#1f2933" },
+        info: { main: "#1f2933" },
         background: { default: "#f9fafb", paper: "#ffffff" },
         text: { primary: "#101828", secondary: "#475467", disabled: "#98a2b3" },
         divider: "#e4e7ec",

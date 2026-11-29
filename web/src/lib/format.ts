@@ -69,24 +69,28 @@ export function useCopy(timeout = 1600) {
  * Flat cover tints. Solid, muted surfaces only — the design is flat, so these are
  * single-colour swatches rather than gradients.
  */
+/**
+ * Cover tints. One classic family of light neutral greys, so the blog grid reads
+ * as a single material rather than a set of coloured cards.
+ */
 export const coverGradients: Record<string, string> = {
-    violet: "bg-[#efeafe]",
-    blue: "bg-[#e8f1fd]",
-    purple: "bg-[#fbeaf5]",
-    teal: "bg-[#e4f7f3]",
-    indigo: "bg-[#eaecfd]",
-    orange: "bg-[#fdf1e3]",
-    pink: "bg-[#fbe9f3]",
-    slate: "bg-[#eef0f3]",
+    violet: "bg-[#eef0f3]",
+    blue: "bg-[#e8ebee]",
+    purple: "bg-[#f1f3f5]",
+    teal: "bg-[#e5e9ec]",
+    indigo: "bg-[#eceff1]",
+    orange: "bg-[#f4f2ee]",
+    pink: "bg-[#f3f0f1]",
+    slate: "bg-[#e9ecef]",
 };
-
 export const coverKeys = Object.keys(coverGradients);
 
+/** Statuses share one classic treatment: ink text on a light neutral chip. */
 export const statusStyles: Record<string, { label: string; className: string; dot: string }> = {
-    published: { label: "Published", className: "bg-success-50 text-success-700 ring-success-200", dot: "bg-success-500" },
-    draft: { label: "Draft", className: "bg-gray-100 text-gray-700 ring-gray-200", dot: "bg-gray-400" },
-    scheduled: { label: "Scheduled", className: "bg-blue-light-50 text-blue-light-700 ring-blue-light-200", dot: "bg-blue-light-500" },
-    recycled: { label: "Recycled", className: "bg-warning-50 text-warning-700 ring-warning-200", dot: "bg-warning-500" },
+    published: { label: "Published", className: "bg-[#eef1f4] text-[#1f2933] ring-[#dfe3e8]", dot: "bg-[#1f2933]" },
+    draft: { label: "Draft", className: "bg-[#f5f6f7] text-[#475467] ring-[#e4e7ec]", dot: "bg-[#98a2b3]" },
+    scheduled: { label: "Scheduled", className: "bg-[#eef1f4] text-[#1f2933] ring-[#dfe3e8]", dot: "bg-[#1f2933]" },
+    recycled: { label: "Recycled", className: "bg-[#f5f6f7] text-[#475467] ring-[#e4e7ec]", dot: "bg-[#98a2b3]" },
 };
 
 export const useDebounced = <T,>(value: T, delay = 350) => {

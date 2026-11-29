@@ -45,13 +45,12 @@ import {
 import { Button } from "@/components/base/buttons/button";
 import { Card, CardHeader, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
 import { Meter, StatCard, MiniStat, tones } from "@/components/app/widgets";
-import { NewPostModal } from "@/pages/app/NewPostModal";
 import { api, type Overview } from "@/lib/api";
 import { coverGradients, formatDate, formatNumber, relativeTime, useGreeting } from "@/lib/format";
 import { cx } from "@/utils/cx";
 import { toast } from "sonner";
 
-const PIE_COLORS = ["#7f56d9", "#1570ef", "#0e9384", "#dc6803", "#dd2590", "#444ce7", "#98a2b3"];
+const PIE_COLORS = ["#1f2933", "#5f6b76", "#98a2b3", "#dfe3e8", "#aab4bd", "#c4cbd2", "#eef0f2"];
 
 const activityIcon: Record<string, typeof FlashOnIcon> = {
     published: SendIcon(),
@@ -74,7 +73,6 @@ function SendIcon() {
 export const Dashboard = () => {
     const [data, setData] = useState<Overview | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const [newPost, setNewPost] = useState(false);
     const [range, setRange] = useState<7 | 14>(14);
     const navigate = useNavigate();
     const greeting = useGreeting();
@@ -144,7 +142,7 @@ export const Dashboard = () => {
                         <Button color="secondary" size="sm" onClick={() => navigate("/settings?tab=recycle")}>
                             <SettingsIcon className="size-4" data-icon /> Recycle period
                         </Button>
-                        <Button color="primary" size="sm" onClick={() => setNewPost(true)}>
+                        <Button color="primary" size="sm" onClick={() => navigate("/blogs/new")}>
                             <AddIcon className="size-4" data-icon /> New post
                         </Button>
                     </>
@@ -264,30 +262,20 @@ export const Dashboard = () => {
                     <div className="px-2 pb-2 pt-5">
                         <div className="mb-3 flex flex-wrap items-center gap-4 px-4 text-xs">
                             <span className="inline-flex items-center gap-1.5 text-tertiary">
-                                <span className="size-2 rounded-full bg-[#7f56d9]" /> Published
+                                <span className="size-2 rounded-full bg-[#1f2933]" /> Published
                                 <span className="font-semibold text-primary">{totalPublished}</span>
                             </span>
                             <span className="inline-flex items-center gap-1.5 text-tertiary">
-                                <span className="size-2 rounded-full bg-[#dd2590]" /> Recycled
+                                <span className="size-2 rounded-full bg-[#98a2b3]" /> Recycled
                                 <span className="font-semibold text-primary">{totalRecycled}</span>
                             </span>
-                            <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-success-50 px-2 py-0.5 font-medium text-success-700">
+                            <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-[#eef1f4] px-2 py-0.5 font-medium text-[#1f2933]">
                                 <TrendingUpIcon className="size-3.5" /> Engagement holding
                             </span>
                         </div>
                         <div className="h-64 w-full">
                             <ResponsiveContainer width="100%" height="100%">
                                 <AreaChart data={trend} margin={{ top: 6, right: 12, bottom: 0, left: -22 }}>
-                                    <defs>
-                                        <linearGradient id="publishedFill" x1="0" y1="0" x2="0" y2="1">
-                                            <stop offset="0%" stopColor="#7f56d9" stopOpacity={0.35} />
-                                            <stop offset="100%" stopColor="#7f56d9" stopOpacity={0.02} />
-                                        </linearGradient>
-                                        <linearGradient id="recycledFill" x1="0" y1="0" x2="0" y2="1">
-                                            <stop offset="0%" stopColor="#dd2590" stopOpacity={0.3} />
-                                            <stop offset="100%" stopColor="#dd2590" stopOpacity={0.02} />
-                                        </linearGradient>
-                                    </defs>
                                     <CartesianGrid strokeDasharray="4 4" stroke="#eaecf0" vertical={false} />
                                     <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#98a2b3" }} axisLine={false} tickLine={false} />
                                     <YAxis tick={{ fontSize: 11, fill: "#98a2b3" }} axisLine={false} tickLine={false} allowDecimals={false} />
@@ -299,8 +287,8 @@ export const Dashboard = () => {
                                             fontSize: 12,
                                         }}
                                     />
-                                    <Area type="monotone" dataKey="published" stroke="#7f56d9" strokeWidth={2.5} fill="url(#publishedFill)" />
-                                    <Area type="monotone" dataKey="recycled" stroke="#dd2590" strokeWidth={2.5} fill="url(#recycledFill)" />
+                                    <Area type="monotone" dataKey="published" stroke="#1f2933" strokeWidth={2} fill="#eef0f2" />
+                                    <Area type="monotone" dataKey="recycled" stroke="#98a2b3" strokeWidth={2} fill="#f5f6f7" />
                                 </AreaChart>
                             </ResponsiveContainer>
                         </div>
@@ -326,7 +314,7 @@ export const Dashboard = () => {
                                         dataKey="value"
                                         stroke="none"
                                     >
-                                        {["#7f56d9", "#1570ef", "#98a2b3", "#f79009"].map((color) => (
+                                        {["#1f2933", "#5f6b76", "#98a2b3", "#dfe3e8"].map((color) => (
                                             <Cell key={color} fill={color} />
                                         ))}
                                     </Pie>
@@ -499,7 +487,7 @@ export const Dashboard = () => {
                                     <p className="text-sm font-semibold text-primary">Recycle period</p>
                                     
                                 </div>
-                                <span className="rounded-lg bg-warning-50 px-2 py-1 text-xs font-semibold text-warning-700">{period} days</span>
+                                <span className="rounded-lg bg-[#f5f6f7] px-2 py-1 text-xs font-semibold text-[#1f2933]">{period} days</span>
                             </button>
                             <button
                                 type="button"
@@ -541,7 +529,7 @@ export const Dashboard = () => {
                                     <p className="text-sm font-semibold text-primary">API recycle period</p>
                                     <p className="text-xs text-tertiary">Keys rotate every {period} days</p>
                                 </div>
-                                <span className="rounded-lg bg-blue-light-50 px-2 py-1 text-xs font-semibold text-blue-light-700">
+                                <span className="rounded-lg bg-[#eceff2] px-2 py-1 text-xs font-semibold text-[#1f2933]">
                                     {stats.activeKeys} active
                                 </span>
                             </button>
@@ -552,12 +540,12 @@ export const Dashboard = () => {
                         <div className="bg-secondary_alt p-4">
                             <div className="flex items-center gap-2">
                                 <CalendarMonthIcon className="size-4 text-[#079455]" />
-                                <p className="text-sm font-semibold text-[#067647]">Next recycle</p>
+                                <p className="text-sm font-semibold text-[#1f2933]">Next recycle</p>
                             </div>
-                            <p className="mt-1 text-2xl font-semibold text-[#054f31]">
+                            <p className="mt-1 text-2xl font-semibold text-[#1f2933]">
                                 {nextDue ? formatDate(nextDue.unpublish_at) : "Nothing scheduled"}
                             </p>
-                            <p className="mt-0.5 text-xs text-[#067647]/80">
+                            <p className="mt-0.5 text-xs text-[#667085]">
                                 {nextDue ? `“${nextDue.title}” is recycled` : "Nothing scheduled"}
                             </p>
                         </div>
@@ -585,7 +573,6 @@ export const Dashboard = () => {
                 Data refreshes on every visit · recycle sweep runs server-side every 60 seconds
             </p>
 
-            <NewPostModal isOpen={newPost} onClose={() => setNewPost(false)} />
         </div>
     );
 };

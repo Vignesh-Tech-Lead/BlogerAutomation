@@ -31,6 +31,6 @@ export const Label = ({ children, htmlFor, id, isRequired, isInvalid, className,
         ].join(" ")}
     >
         {children}
-        {isRequired ? <span className="text-[#7f56d9]">*</span> : null}
+        {isRequired ? <span className="text-[#1f2933]">*</span> : null}
     </label>
 );

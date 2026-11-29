@@ -3,7 +3,7 @@ import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import ArrowOutwardIcon from "@mui/icons-material/ArrowOutward";
 import MenuBookIcon from "@mui/icons-material/MenuBook";
@@ -21,11 +21,10 @@ import PersonIcon from "@mui/icons-material/Person";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Label } from "@/components/base/input/label";
-import { TextArea } from "@/components/base/textarea/textarea";
+import { RichTextEditor } from "@/components/app/RichTextEditor";
 import { Card, CardHeader, EmptyState, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
 import { Meter } from "@/components/app/widgets";
 import { Modal } from "@/components/app/Modal";
-import { NewPostModal } from "@/pages/app/NewPostModal";
 import { api, type Post } from "@/lib/api";
 import { coverGradients, formatDate, formatDateTime, formatNumber, relativeTime } from "@/lib/format";
 import { cx } from "@/utils/cx";
@@ -35,8 +34,8 @@ export const MyBlogs = () => {
     const [tab, setTab] = useState<"all" | "published" | "draft" | "scheduled" | "recycled">("all");
     const [selected, setSelected] = useState<Post | null>(null);
     const [editing, setEditing] = useState<Post | null>(null);
-    const [newPost, setNewPost] = useState(false);
     const [params] = useSearchParams();
+    const navigate = useNavigate();
 
     const load = () => {
         api.posts()
@@ -109,7 +108,7 @@ export const MyBlogs = () => {
                         <Button color="secondary" size="sm" onClick={load}>
                             <RefreshIcon className="size-4" data-icon /> Refresh
                         </Button>
-                        <Button color="primary" size="sm" onClick={() => setNewPost(true)}>
+                        <Button color="primary" size="sm" onClick={() => navigate("/blogs/new")}>
                             <AddIcon className="size-4" data-icon /> New post
                         </Button>
                     </>
@@ -124,10 +123,10 @@ export const MyBlogs = () => {
                     { key: "recycled", label: "Recycled", tone: "warning", icon: HistoryIcon },
                 ].map((item) => {
                     const palette: Record<string, string> = {
-                        success: "bg-[#ecfdf3] text-[#067647]",
-                        blue: "bg-[#eff8ff] text-[#175cd3]",
+                        success: "bg-[#eef1f4] text-[#1f2933]",
+                        blue: "bg-[#f2f4f6] text-[#1f2933]",
                         gray: "bg-[#f9fafb] text-[#344054]",
-                        warning: "bg-[#fffcf5] text-[#b54708]",
+                        warning: "bg-[#f5f6f7] text-[#1f2933]",
                     };
                     return (
                         <button
@@ -186,7 +185,7 @@ export const MyBlogs = () => {
                         icon={<MenuBookIcon className="size-5" />}
                         title="Nothing here yet"
                         action={
-                            <Button size="sm" color="primary" onClick={() => setNewPost(true)}>
+                            <Button size="sm" color="primary" onClick={() => navigate("/blogs/new")}>
                                 <AddIcon className="size-4" data-icon /> New post
                             </Button>
                         }
@@ -231,7 +230,7 @@ export const MyBlogs = () => {
                                                 type="button"
                                                 onClick={() => act("publish", post)}
                                                 title="Publish now"
-                                                className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-success-50 hover:text-success-700"
+                                                className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-[#eef1f4] hover:text-[#1f2933]"
                                             >
                                                 <SendIcon className="size-4" />
                                             </button>
@@ -241,7 +240,7 @@ export const MyBlogs = () => {
                                                 type="button"
                                                 onClick={() => act("recycle", post)}
                                                 title="Recycle now"
-                                                className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-warning-50 hover:text-warning-700"
+                                                className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-[#f5f6f7] hover:text-[#1f2933]"
                                             >
                                                 <HistoryIcon className="size-4" />
                                             </button>
@@ -251,7 +250,7 @@ export const MyBlogs = () => {
                                                 type="button"
                                                 onClick={() => act("restore", post)}
                                                 title="Restore to drafts"
-                                                className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-blue-light-50 hover:text-blue-light-700"
+                                                className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-[#eceff2] hover:text-[#1f2933]"
                                             >
                                                 <RefreshIcon className="size-4" />
                                             </button>
@@ -306,7 +305,7 @@ export const MyBlogs = () => {
                             ))}
                         </div>
                         {selected.sync_platforms.length ? (
-                            <div className="flex items-center gap-2 rounded-xl bg-success-50 p-3 text-xs text-success-700">
+                            <div className="flex items-center gap-2 rounded-xl bg-[#eef1f4] p-3 text-xs text-[#1f2933]">
                                 <CheckIcon className="size-4" /> Syndicated to {selected.sync_platforms.join(", ")}
                             </div>
                         ) : null}
@@ -339,7 +338,6 @@ export const MyBlogs = () => {
             </Modal>
 
             <EditPostModal post={editing} onClose={() => setEditing(null)} onSaved={load} />
-            <NewPostModal isOpen={newPost} onClose={() => setNewPost(false)} />
         </div>
     );
 };
@@ -404,7 +402,7 @@ const EditPostModal = ({ post, onClose, onSaved }: { post: Post | null; onClose:
             <Stack spacing={2}>
                 <TextField id="edit-title" label="Title" value={title} onChange={(event) => setTitle(event.target.value)} />
                 <TextField id="edit-excerpt" label="Summary" value={excerpt} onChange={(event) => setExcerpt(event.target.value)} multiline minRows={2} />
-                <TextField id="edit-content" label="Content" value={content} onChange={(event) => setContent(event.target.value)} multiline minRows={8} />
+                <RichTextEditor value={content} onChange={setContent} placeholder="Write the post…" />
                 <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" } }}>
                     <TextField id="edit-category" label="Category" select value={category} onChange={(event) => setCategory(event.target.value)}>
                         {["Growth", "Engineering", "Automation", "Analytics", "Strategy", "General"].map((option) => (

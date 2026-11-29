@@ -17,7 +17,6 @@ import SendIcon from "@mui/icons-material/Send";
 
 import { Button } from "@/components/base/buttons/button";
 import { Card, EmptyState, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
-import { NewPostModal } from "@/pages/app/NewPostModal";
 import { api, type Post } from "@/lib/api";
 import { coverGradients, formatDate, formatNumber, relativeTime, useDebounced } from "@/lib/format";
 import { cx } from "@/utils/cx";
@@ -32,7 +31,6 @@ export const Blogs = () => {
         initialStatus && (FILTERS as readonly string[]).includes(initialStatus) ? (initialStatus as (typeof FILTERS)[number]) : "all",
     );
     const [search, setSearch] = useState(params.get("search") ?? "");
-    const [newPost, setNewPost] = useState(false);
     const debounced = useDebounced(search, 250);
     const navigate = useNavigate();
 
@@ -58,7 +56,7 @@ export const Blogs = () => {
             <PageHeader
                 title="Blogs"
                 actions={
-                    <Button color="primary" size="sm" onClick={() => setNewPost(true)}>
+                    <Button color="primary" size="sm" onClick={() => navigate("/blogs/new")}>
                         <AddIcon className="size-4" data-icon /> New post
                     </Button>
                 }
@@ -112,7 +110,7 @@ export const Blogs = () => {
                         icon={<MenuBookIcon className="size-5" />}
                         title="No posts match this view"
                         action={
-                            <Button color="primary" size="sm" onClick={() => setNewPost(true)}>
+                            <Button color="primary" size="sm" onClick={() => navigate("/blogs/new")}>
                                 <AddIcon className="size-4" data-icon /> Create post
                             </Button>
                         }
@@ -190,11 +188,11 @@ export const Blogs = () => {
                                             <VisibilityIcon className="size-3.5" /> {formatNumber(post.views)}
                                         </span>
                                         {post.status === "published" ? (
-                                            <span className="inline-flex items-center gap-1 font-medium text-warning-700">
+                                            <span className="inline-flex items-center gap-1 font-medium text-[#1f2933]">
                                                 <HistoryIcon className="size-3.5" /> {post.days_left}d left
                                             </span>
                                         ) : post.status === "recycled" ? (
-                                            <span className="inline-flex items-center gap-1 text-warning-700">Recycled {relativeTime(post.recycled_at)}</span>
+                                            <span className="inline-flex items-center gap-1 text-[#1f2933]">Recycled {relativeTime(post.recycled_at)}</span>
                                         ) : (
                                             <span>Updated {relativeTime(post.updated_at)}</span>
                                         )}
@@ -212,7 +210,6 @@ export const Blogs = () => {
                 </Button>
             </div>
 
-            <NewPostModal isOpen={newPost} onClose={() => setNewPost(false)} />
         </div>
     );
 };

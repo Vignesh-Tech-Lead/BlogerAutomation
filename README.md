@@ -1,6 +1,6 @@
 # BlogFlow — Blog Post Automation
 
-A complete blog post automation application: a split-screen Supabase sign-in, a colourful analytics dashboard, a post pipeline, linked publishing platforms, and a settings area where you invite people and plan your **MCP servers** and the **API recycle period**. Accounts live in **Supabase Auth** — invite-only, one role, no sign-up form.
+A complete blog post automation application: a split-screen Supabase sign-in, an analytics dashboard in one classic ink palette, a post pipeline written on a full-page rich-text editor, linked applications, and a settings area where you invite people and plan your **MCP servers** and the **API recycle period**. Accounts live in **Supabase Auth** — invite-only, one role, no sign-up form.
 
 Built with **React 19 + Vite + TypeScript + Tailwind CSS v4**, with all controls rendered by **[MUI (Material UI)](https://github.com/mui/material-ui)**. The backend is an **Express** API on **Supabase Postgres**, with identity delegated to **Supabase Auth**, deployed as a Vercel serverless function.
 
@@ -36,6 +36,7 @@ That is exactly how it works:
 | **Settings → API recycle period** | Day slider + presets + numeric input, auto-recycle switch, grace period, **live schedule preview table** (removal date + days left for each live post), and instant re-stamping of live posts on save. |
 | **Settings → MCP servers** | Register HTTP/SSE/stdio servers with tools, enable/disable, ping, remove, plus a copy-ready MCP client snippet. |
 | **Settings → API keys** | Create with scopes, one-time secret reveal, rotate, revoke; each key shows its rotation window and days left, driven by the recycle period. API keys authenticate real requests (`x-api-key`). |
+| **Create blog** | A dedicated page (not a dialog) at `/blogs/new`: title, Plate rich-text editor with formatting toolbar, summary, category, tags and cover, plus *Save draft* / *Publish*. The editor stores Markdown, so published content stays plain text.
 | **Extras** | Toasts (Sonner), skeleton loaders, empty states, responsive down to mobile, settings audit trail + activity log. |
 
 MUI components used: AppBar/Toolbar, Container, Paper/Card, Table family, Dialog, TextField (incl. `select` and multiline), Button/IconButton, Checkbox, Switch, Slider, Chip, Menu, Alert, Avatar, Tooltip, and `@mui/icons-material`. The theme lives in `web/src/theme/mui.ts` (flat surfaces, no elevation) and is applied by `web/src/theme/MuiProvider.tsx`.
