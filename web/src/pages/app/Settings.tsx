@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -34,26 +34,22 @@ import { Toggle } from "@/components/base/toggle/toggle";
 import { Card, CardHeader, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
 import { Meter, tones } from "@/components/app/widgets";
 import { Modal } from "@/components/app/Modal";
-import { api, type ApiKey, type ApiSettings, type McpServer, type Member, type Policy } from "@/lib/api";
+import { api, type ApiKey, type ApiSettings, type Invite, type McpServer } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatDate, formatDateTime, relativeTime, useCopy } from "@/lib/format";
 import { cx } from "@/utils/cx";
 
-type Tab = "account" | "password" | "recycle" | "mcp" | "api" | "admin";
+type Tab = "account" | "recycle" | "mcp" | "api";
 
 const TABS: { key: Tab; label: string; description: string; icon: typeof Shield01 }[] = [
-    { key: "account", label: "Account", description: "Profile and sign-in", icon: User01 },
-    { key: "password", label: "Password policy", description: "Rules for every password", icon: Shield01 },
+    { key: "account", label: "Account", description: "Profile and people", icon: User01 },
     { key: "recycle", label: "API recycle period", description: "When posts leave your platform", icon: ClockRewind },
     { key: "mcp", label: "MCP servers", description: "Tools your agents can call", icon: Server01 },
     { key: "api", label: "API keys", description: "Machine access + rotation", icon: Key01 },
-    { key: "admin", label: "Administration", description: "Members and signup policy", icon: ShieldTick },
 ];
 
 export const Settings = () => {
-    const { user } = useAuth();
     const [params, setParams] = useSearchParams();
-    const visibleTabs = TABS.filter((item) => item.key !== "admin" || user?.isAdmin);
     const initial = (params.get("tab") as Tab) || "account";
     const [tab, setTab] = useState<Tab>(TABS.some((item) => item.key === initial) ? initial : "account");
 
@@ -61,10 +57,6 @@ export const Settings = () => {
         const next = params.get("tab") as Tab;
         if (next && TABS.some((item) => item.key === next)) setTab(next);
     }, [params]);
-
-    useEffect(() => {
-        if (tab === "admin" && user && !user.isAdmin) setTab("account");
-    }, [tab, user]);
 
     const changeTab = (next: Tab) => {
         setTab(next);
@@ -76,12 +68,12 @@ export const Settings = () => {
             <PageHeader
                 eyebrow="Configuration"
                 title="Settings"
-                description="Plan your password policy, connect MCP servers and decide how long a published post stays on your platform."
+                description="Manage your profile, invite people, connect MCP servers and decide how long a published post stays on your platform."
             />
 
             <div className="grid gap-5 lg:grid-cols-[260px_1fr]">
                 <nav className="h-fit rounded-2xl border border-secondary bg-primary p-2 lg:sticky lg:top-24">
-                    {visibleTabs.map((item) => (
+                    {TABS.map((item) => (
                         <button
                             key={item.key}
                             type="button"
@@ -115,11 +107,9 @@ export const Settings = () => {
 
                 <div className="min-w-0">
                     {tab === "account" ? <AccountTab /> : null}
-                    {tab === "password" ? <PasswordPolicyTab /> : null}
                     {tab === "recycle" ? <RecycleTab /> : null}
                     {tab === "mcp" ? <McpTab /> : null}
                     {tab === "api" ? <ApiTab onRecycleTab={() => changeTab("recycle")} /> : null}
-                    {tab === "admin" && user?.isAdmin ? <AdminTab /> : null}
                 </div>
             </div>
         </div>
@@ -135,9 +125,27 @@ const AccountTab = () => {
     const [name, setName] = useState(user?.name ?? "");
     const [savingName, setSavingName] = useState(false);
 
+    const [inviteEmail, setInviteEmail] = useState("");
+    const [inviting, setInviting] = useState(false);
+    const [invites, setInvites] = useState<Invite[]>([]);
+    const [invitesEnabled, setInvitesEnabled] = useState(true);
+
+    const loadInvites = useCallback(() => {
+        api.invites()
+            .then((result) => {
+                setInvites(result.invites);
+                setInvitesEnabled(result.enabled);
+            })
+            .catch(() => undefined);
+    }, []);
+
     useEffect(() => {
         setName(user?.name ?? "");
     }, [user?.name]);
+
+    useEffect(() => {
+        loadInvites();
+    }, [loadInvites]);
 
     const saveName = async () => {
         if (name.trim().length < 2) return toast.error("Please enter your full name.");
@@ -152,41 +160,20 @@ const AccountTab = () => {
             setSavingName(false);
         }
     };
-    const [current, setCurrent] = useState("");
-    const [next, setNext] = useState("");
-    const [confirm, setConfirm] = useState("");
-    const [show, setShow] = useState(false);
-    const [checks, setChecks] = useState<{ key: string; label: string; met: boolean; enabled: boolean }[]>([]);
-    const [saving, setSaving] = useState(false);
 
-    useEffect(() => {
-        if (!next) {
-            setChecks([]);
-            return;
-        }
-        const timer = setTimeout(() => {
-            api.previewPolicy(next).then((result) => setChecks(result.checks.filter((check) => check.enabled))).catch(() => undefined);
-        }, 200);
-        return () => clearTimeout(timer);
-    }, [next]);
-
-    const allMet = checks.length > 0 && checks.every((check) => check.met);
-
-    const save = async () => {
-        if (!allMet) return toast.error("The new password does not meet your password policy.");
-        if (next !== confirm) return toast.error("The two passwords do not match.");
-        setSaving(true);
+    const sendInvite = async () => {
+        const email = inviteEmail.trim();
+        if (!email.includes("@")) return toast.error("Enter a valid email address.");
+        setInviting(true);
         try {
-            await api.changePassword(current, next);
-            toast.success("Password updated.");
-            setCurrent("");
-            setNext("");
-            setConfirm("");
-            refresh();
+            await api.sendInvite(email);
+            toast.success(`Invite sent to ${email}. They will set their password from the Supabase email.`);
+            setInviteEmail("");
+            loadInvites();
         } catch (error) {
-            toast.error(error instanceof Error ? error.message : "Could not change the password.");
+            toast.error(error instanceof Error ? error.message : "Could not send the invite.");
         } finally {
-            setSaving(false);
+            setInviting(false);
         }
     };
 
@@ -198,14 +185,7 @@ const AccountTab = () => {
                     <div>
                         <Label htmlFor="profile-name">Full name</Label>
                         <div className="mt-1.5 flex gap-2">
-                            <Input
-                                id="profile-name"
-                                value={name}
-                                onChange={setName}
-                                icon={User01}
-                                className="flex-1"
-                                placeholder="Your name"
-                            />
+                            <Input id="profile-name" value={name} onChange={setName} icon={User01} className="flex-1" placeholder="Your name" />
                             <Button size="md" color="secondary" onClick={saveName} isLoading={savingName} isDisabled={name.trim() === user?.name}>
                                 Save
                             </Button>
@@ -214,12 +194,6 @@ const AccountTab = () => {
                     <div>
                         <Label>Email address</Label>
                         <p className="mt-1.5 rounded-lg border border-secondary bg-secondary/50 px-3 py-2 text-sm font-medium text-primary">{user?.email}</p>
-                    </div>
-                    <div>
-                        <Label>Role</Label>
-                        <p className="mt-1.5 rounded-lg border border-secondary bg-secondary/50 px-3 py-2 text-sm font-medium text-primary">
-                            {user?.isAdmin ? "Workspace admin" : "Member"}
-                        </p>
                     </div>
                     <div>
                         <Label>Member since</Label>
@@ -234,237 +208,60 @@ const AccountTab = () => {
                         </p>
                     </div>
                 </div>
-            </Card>
-
-            <Card>
-                <CardHeader title="Change password" subtitle="Validated against your workspace password policy on the server" />
-                <div className="space-y-4 p-5">
-                    <div className="grid gap-4 sm:grid-cols-3">
-                        <div>
-                            <Label htmlFor="current">Current password</Label>
-                            <Input id="current" type="password" value={current} onChange={setCurrent} className="mt-1.5" icon={Lock01} />
-                        </div>
-                        <div>
-                            <Label htmlFor="new">New password</Label>
-                            <Input id="new" type={show ? "text" : "password"} value={next} onChange={setNext} className="mt-1.5" icon={Lock01} />
-                        </div>
-                        <div>
-                            <Label htmlFor="confirm-new">Confirm new password</Label>
-                            <Input
-                                id="confirm-new"
-                                type={show ? "text" : "password"}
-                                value={confirm}
-                                onChange={setConfirm}
-                                className="mt-1.5"
-                                icon={Lock01}
-                                isInvalid={Boolean(confirm) && confirm !== next}
-                            />
-                        </div>
-                    </div>
-                    {checks.length ? (
-                        <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-                            {checks.map((check) => (
-                                <span key={check.key} className={cx("inline-flex items-center gap-1.5 text-xs", check.met ? "text-success-700" : "text-tertiary")}>
-                                    <span className={cx("flex size-4 items-center justify-center rounded-full", check.met ? "bg-success-100" : "bg-tertiary")}>
-                                        <Check className={cx("size-2.5 stroke-[3px]", check.met ? "text-success-700" : "text-fg-quaternary")} />
-                                    </span>
-                                    {check.label}
-                                </span>
-                            ))}
-                        </div>
-                    ) : null}
-                    <div className="flex items-center justify-between gap-3 border-t border-secondary pt-3">
-                        <button type="button" onClick={() => setShow((value) => !value)} className="inline-flex items-center gap-1.5 text-xs font-semibold text-secondary">
-                            {show ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />} {show ? "Hide" : "Show"} passwords
-                        </button>
-                        <Button size="sm" color="primary" onClick={save} isLoading={saving}>
-                            Update password
-                        </Button>
-                    </div>
+                <div className="flex items-start gap-2 border-t border-secondary px-5 py-3 text-xs text-tertiary">
+                    <Lock01 className="mt-0.5 size-3.5 shrink-0" />
+                    <span>
+                        Your email and password are managed by Supabase Auth. Use “Forgot password?” on the sign-in page to reset the password.
+                    </span>
                 </div>
             </Card>
-        </div>
-    );
-};
 
-/* ------------------------------------------------------------------ *
- *  Password policy
- * ------------------------------------------------------------------ */
-
-const PasswordPolicyTab = () => {
-    const [policy, setPolicy] = useState<Policy | null>(null);
-    const [saving, setSaving] = useState(false);
-    const [preview, setPreview] = useState("");
-    const [checks, setChecks] = useState<{ key: string; label: string; met: boolean; enabled: boolean }[]>([]);
-
-    useEffect(() => {
-        api.policy().then(({ policy: current }) => setPolicy(current)).catch((error) => toast.error(error.message));
-    }, []);
-
-    useEffect(() => {
-        if (!preview) {
-            setChecks([]);
-            return;
-        }
-        const timer = setTimeout(() => {
-            api.previewPolicy(preview).then((result) => setChecks(result.checks)).catch(() => undefined);
-        }, 200);
-        return () => clearTimeout(timer);
-    }, [preview]);
-
-    if (!policy) return <Skeleton className="h-[520px] rounded-2xl" />;
-
-    const update = (patch: Partial<Policy>) => setPolicy({ ...policy, ...patch });
-
-    const save = async () => {
-        setSaving(true);
-        try {
-            const { policy: saved } = await api.savePolicy(policy);
-            setPolicy(saved);
-            toast.success("Password policy updated.");
-        } catch (error) {
-            toast.error(error instanceof Error ? error.message : "Could not save the policy.");
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    const strength = (() => {
-        let score = 0;
-        if (policy.min_length >= 8) score += 20;
-        if (policy.min_length >= 12) score += 20;
-        if (policy.min_length >= 16) score += 10;
-        score += policy.require_upper ? 12 : 0;
-        score += policy.require_lower ? 12 : 0;
-        score += policy.require_number ? 12 : 0;
-        score += policy.require_symbol ? 14 : 0;
-        return Math.min(100, score);
-    })();
-
-    const rules: { key: keyof Policy; label: string; hint: string }[] = [
-        { key: "require_upper", label: "Require an uppercase letter", hint: "A–Z" },
-        { key: "require_lower", label: "Require a lowercase letter", hint: "a–z" },
-        { key: "require_number", label: "Require a number", hint: "0–9" },
-        { key: "require_symbol", label: "Require a symbol", hint: "!@#$" },
-    ];
-
-    return (
-        <div className="space-y-5">
             <Card>
                 <CardHeader
-                    title="Password policy"
-                    subtitle="These rules run on the server for every sign-up and password change."
+                    title="People"
+                    subtitle="Accounts are invite-only. Invites are sent by Supabase Auth."
                     action={
-                        <span className={cx("rounded-full px-2.5 py-1 text-xs font-semibold", strength >= 80 ? "bg-success-50 text-success-700" : strength >= 55 ? "bg-warning-50 text-warning-700" : "bg-error-50 text-error-700")}>
-                            {strength >= 80 ? "Strong" : strength >= 55 ? "Balanced" : "Permissive"} · {strength}%
+                        <span className={cx("rounded-full px-2.5 py-1 text-xs font-semibold", invitesEnabled ? "bg-success-50 text-success-700" : "bg-warning-50 text-warning-700")}>
+                            {invitesEnabled ? "Invites enabled" : "Invites need a service key"}
                         </span>
                     }
                 />
-                <div className="space-y-6 p-5">
-                    <div>
-                        <div className="flex items-center justify-between">
-                            <Label>Minimum length</Label>
-                            <span className="rounded-lg bg-brand-primary_alt px-2 py-0.5 text-xs font-semibold text-brand-secondary">{policy.min_length} characters</span>
-                        </div>
-                        <input
-                            type="range"
-                            min={6}
-                            max={32}
-                            step={1}
-                            value={policy.min_length}
-                            onChange={(event) => update({ min_length: Number(event.target.value) })}
-                            className="mt-3 h-2 w-full cursor-pointer appearance-none rounded-full bg-tertiary accent-[#7f56d9]"
-                            style={{ accentColor: "#7f56d9" }}
+                <div className="space-y-4 p-5">
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                        <Input
+                            id="invite-email"
+                            type="email"
+                            value={inviteEmail}
+                            onChange={setInviteEmail}
+                            placeholder="teammate@company.com"
+                            icon={Mail01}
+                            className="flex-1"
                         />
-                        <div className="mt-1 flex justify-between text-[11px] text-quaternary">
-                            <span>6</span>
-                            <span>12 (recommended)</span>
-                            <span>32</span>
-                        </div>
-                    </div>
-
-                    <div className="grid gap-2.5 sm:grid-cols-2">
-                        {rules.map((rule) => (
-                            <label
-                                key={rule.key}
-                                className={cx(
-                                    "flex cursor-pointer items-center justify-between gap-3 rounded-xl border p-3 transition",
-                                    policy[rule.key] ? "border-brand-200 bg-brand-primary_alt/50" : "border-secondary hover:bg-primary_hover",
-                                )}
-                            >
-                                <span>
-                                    <span className="block text-sm font-semibold text-primary">{rule.label}</span>
-                                    <span className="block text-xs text-tertiary">{rule.hint}</span>
-                                </span>
-                                <Toggle
-                                    size="sm"
-                                    isSelected={Boolean(policy[rule.key])}
-                                    onChange={(selected) => update({ [rule.key]: selected ? 1 : 0 } as Partial<Policy>)}
-                                    aria-label={rule.label}
-                                />
-                            </label>
-                        ))}
-                    </div>
-
-                    <div className="rounded-xl border border-secondary p-4">
-                        <Label>Password expiry</Label>
-                        <p className="mt-0.5 text-xs text-tertiary">How long a password stays valid before the user is asked to change it.</p>
-                        <div className="mt-3 flex flex-wrap gap-2">
-                            {[0, 30, 60, 90, 180, 365].map((days) => (
-                                <button
-                                    key={days}
-                                    type="button"
-                                    onClick={() => update({ expiry_days: days })}
-                                    className={cx(
-                                        "rounded-lg border px-3 py-1.5 text-xs font-semibold transition",
-                                        policy.expiry_days === days
-                                            ? "border-brand-300 bg-brand-primary_alt text-brand-secondary"
-                                            : "border-secondary text-secondary hover:bg-primary_hover",
-                                    )}
-                                >
-                                    {days === 0 ? "Never" : `${days} days`}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-secondary pt-4">
-                        <p className="text-xs text-tertiary">
-                            Policy applies immediately to new passwords. Existing passwords are not invalidated.
-                        </p>
-                        <Button size="sm" color="primary" onClick={save} isLoading={saving}>
-                            Save policy
+                        <Button size="md" color="primary" onClick={sendInvite} isLoading={inviting} isDisabled={!invitesEnabled || !inviteEmail.trim()}>
+                            Send invite
                         </Button>
                     </div>
-                </div>
-            </Card>
+                    {!invitesEnabled ? (
+                        <p className="text-xs text-warning-700">
+                            Set <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code> on the server so the app can send invites.
+                        </p>
+                    ) : null}
 
-            <Card>
-                <CardHeader title="Live preview" subtitle="Type a password to see how these rules evaluate it" />
-                <div className="grid gap-4 p-5 sm:grid-cols-2">
-                    <div>
-                        <Label htmlFor="policy-preview">Test password</Label>
-                        <Input id="policy-preview" value={preview} onChange={setPreview} placeholder="Try a password…" className="mt-1.5" icon={Lock01} />
-                    </div>
-                    <div className="space-y-2 rounded-xl border border-secondary p-3">
-                        {(checks.length ? checks : rules.map((rule) => ({ key: rule.key as string, label: rule.label.replace("Require", "One"), met: false, enabled: Boolean(policy[rule.key]) })))
-                            .filter((check) => check.enabled)
-                            .slice(0, 5)
-                            .map((check) => (
-                                <div key={check.key} className="flex items-center gap-2 text-xs">
-                                    <span className={cx("flex size-4 items-center justify-center rounded-full", check.met ? "bg-success-100" : "bg-tertiary")}>
-                                        {check.met ? <Check className="size-2.5 stroke-[3px] text-success-700" /> : <X className="size-2.5 text-fg-quaternary" />}
+                    {invites.length ? (
+                        <div className="divide-y divide-border-secondary rounded-xl border border-secondary">
+                            {invites.map((invite) => (
+                                <div key={invite.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                                    <span className="truncate text-sm text-secondary">{invite.email}</span>
+                                    <span className="flex items-center gap-3">
+                                        <StatusPill status={invite.status} />
+                                        <span className="text-xs text-quaternary">{relativeTime(invite.invited_at)}</span>
                                     </span>
-                                    <span className={check.met ? "text-success-700" : "text-tertiary"}>{check.label}</span>
                                 </div>
                             ))}
-                        <div className="flex items-center gap-2 text-xs">
-                            <span className={cx("flex size-4 items-center justify-center rounded-full", preview.length >= policy.min_length ? "bg-success-100" : "bg-tertiary")}>
-                                {preview.length >= policy.min_length ? <Check className="size-2.5 stroke-[3px] text-success-700" /> : <X className="size-2.5 text-fg-quaternary" />}
-                            </span>
-                            <span className={preview.length >= policy.min_length ? "text-success-700" : "text-tertiary"}>At least {policy.min_length} characters</span>
                         </div>
-                    </div>
+                    ) : (
+                        <p className="text-xs text-quaternary">No invites sent from this workspace yet.</p>
+                    )}
                 </div>
             </Card>
         </div>
@@ -1123,338 +920,6 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
                     </div>
                 </div>
             </Modal>
-        </div>
-    );
-};
-
-/* ------------------------------------------------------------------ *
- *  Administration (admin only)
- * ------------------------------------------------------------------ */
-
-const AdminTab = () => {
-    const { user, refresh } = useAuth();
-    const [policy, setPolicy] = useState<Policy | null>(null);
-    const [members, setMembers] = useState<Member[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [savingPolicy, setSavingPolicy] = useState(false);
-    const [preview, setPreview] = useState("");
-    const [checks, setChecks] = useState<{ key: string; label: string; met: boolean; enabled: boolean }[]>([]);
-
-    const [newMember, setNewMember] = useState({ name: "", email: "", password: "", role: "user" });
-    const [adding, setAdding] = useState(false);
-    const [resetFor, setResetFor] = useState<Member | null>(null);
-    const [resetPassword, setResetPassword] = useState("");
-
-    const load = async () => {
-        try {
-            const [policyResult, memberResult] = await Promise.all([api.adminPolicy(), api.members()]);
-            setPolicy(policyResult.policy);
-            setMembers(memberResult.users);
-        } catch (error) {
-            toast.error(error instanceof Error ? error.message : "Could not load the administration data.");
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        load();
-    }, []);
-
-    useEffect(() => {
-        if (!preview) {
-            setChecks([]);
-            return;
-        }
-        const timer = setTimeout(() => {
-            api.previewSignup(preview).then((result) => setChecks(result.checks)).catch(() => undefined);
-        }, 200);
-        return () => clearTimeout(timer);
-    }, [preview]);
-
-    if (loading || !policy) return <Skeleton className="h-[520px] rounded-2xl" />;
-
-    const update = (patch: Partial<Policy>) => setPolicy({ ...policy, ...patch });
-
-    const savePolicy = async () => {
-        setSavingPolicy(true);
-        try {
-            const { policy: saved } = await api.saveAdminPolicy(policy);
-            setPolicy(saved);
-            toast.success("Workspace policy saved. It applies to every new signup.");
-        } catch (error) {
-            toast.error(error instanceof Error ? error.message : "Could not save the policy.");
-        } finally {
-            setSavingPolicy(false);
-        }
-    };
-
-    const addMember = async () => {
-        if (newMember.name.trim().length < 2) return toast.error("Enter the person's full name.");
-        if (!newMember.email.includes("@")) return toast.error("Enter a valid email address.");
-        setAdding(true);
-        try {
-            await api.addMember({ ...newMember, name: newMember.name.trim(), email: newMember.email.trim() });
-            toast.success(`${newMember.email.trim()} can now sign in. Share the starting password securely.`);
-            setNewMember({ name: "", email: "", password: "", role: "user" });
-            await load();
-        } catch (error) {
-            toast.error(error instanceof Error ? error.message : "Could not create the account.");
-        } finally {
-            setAdding(false);
-        }
-    };
-
-    const toggleMember = async (member: Member) => {
-        try {
-            await api.updateMember(member.id, { disabled: !member.disabled_at });
-            toast.success(member.disabled_at ? `${member.email} re-enabled.` : `${member.email} disabled and signed out.`);
-            await load();
-        } catch (error) {
-            toast.error(error instanceof Error ? error.message : "Could not update the account.");
-        }
-    };
-
-    const changeRole = async (member: Member, role: string) => {
-        try {
-            await api.updateMember(member.id, { role });
-            toast.success(`${member.email} is now ${role === "admin" ? "an admin" : "a member"}.`);
-            await load();
-        } catch (error) {
-            toast.error(error instanceof Error ? error.message : "Could not change the role.");
-        }
-    };
-
-    const submitReset = async () => {
-        if (!resetFor) return;
-        try {
-            await api.resetMemberPassword(resetFor.id, resetPassword);
-            toast.success(`Password reset for ${resetFor.email}. All their sessions were signed out.`);
-            setResetFor(null);
-            setResetPassword("");
-        } catch (error) {
-            toast.error(error instanceof Error ? error.message : "Could not reset the password.");
-        }
-    };
-
-    const toggle = (key: "require_upper" | "require_lower" | "require_number" | "require_symbol") =>
-        update({ [key]: policy[key] ? 0 : 1 } as Partial<Policy>);
-
-    return (
-        <div className="space-y-5">
-            <Card>
-                <CardHeader
-                    title="Workspace password policy"
-                    subtitle="Enforced by the server on every signup and password change"
-                />
-                <div className="space-y-5 p-5">
-                    <div className="grid gap-4 sm:grid-cols-2">
-                        <div>
-                            <Label htmlFor="admin-min">Minimum length</Label>
-                            <Input
-                                id="admin-min"
-                                type="number"
-                                value={String(policy.min_length)}
-                                onChange={(value) => update({ min_length: Number(value) })}
-                                className="mt-1.5"
-                            />
-                            <p className="mt-1 text-xs text-quaternary">8 – 64 characters.</p>
-                        </div>
-                        <div>
-                            <Label htmlFor="admin-expiry">Expire passwords after (days)</Label>
-                            <Input
-                                id="admin-expiry"
-                                type="number"
-                                value={String(policy.expiry_days)}
-                                onChange={(value) => update({ expiry_days: Number(value) })}
-                                className="mt-1.5"
-                            />
-                            <p className="mt-1 text-xs text-quaternary">0 = never expires. Users are warned before it lapses.</p>
-                        </div>
-                    </div>
-                    <div className="grid gap-2 sm:grid-cols-2">
-                        {(
-                            [
-                                ["require_upper", "Require an uppercase letter"],
-                                ["require_lower", "Require a lowercase letter"],
-                                ["require_number", "Require a number"],
-                                ["require_symbol", "Require a symbol"],
-                            ] as const
-                        ).map(([key, label]) => (
-                            <label
-                                key={key}
-                                className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-secondary px-3 py-2.5"
-                            >
-                                <span className="text-sm text-secondary">{label}</span>
-                                <Checkbox isSelected={Boolean(policy[key])} onChange={() => toggle(key)} size="sm" />
-                            </label>
-                        ))}
-                    </div>
-                    <div className="rounded-xl border border-secondary bg-secondary/40 p-3">
-                        <Label htmlFor="admin-preview">Try a password</Label>
-                        <Input
-                            id="admin-preview"
-                            type="text"
-                            value={preview}
-                            onChange={setPreview}
-                            placeholder="Type to test the rules"
-                            className="mt-1.5"
-                            icon={Lock01}
-                        />
-                        {checks.length ? (
-                            <ul className="mt-3 grid gap-1.5 sm:grid-cols-2">
-                                {checks.map((check) => (
-                                    <li key={check.key} className="flex items-center gap-1.5 text-xs">
-                                        <span
-                                            className={cx(
-                                                "flex size-4 items-center justify-center rounded-full",
-                                                check.met ? "bg-success-100" : "bg-tertiary",
-                                            )}
-                                        >
-                                            <Check className={cx("size-2.5 stroke-[3px]", check.met ? "text-success-700" : "text-fg-quaternary")} />
-                                        </span>
-                                        <span className={check.met ? "text-secondary" : "text-tertiary"}>{check.label}</span>
-                                    </li>
-                                ))}
-                            </ul>
-                        ) : null}
-                    </div>
-                    <div className="flex justify-end border-t border-secondary pt-4">
-                        <Button size="sm" color="primary" onClick={savePolicy} isLoading={savingPolicy}>
-                            Save workspace policy
-                        </Button>
-                    </div>
-                </div>
-            </Card>
-
-            <Card>
-                <CardHeader title="Add an account" subtitle="Creates a member who can sign in immediately" />
-                <div className="grid gap-4 p-5 sm:grid-cols-2">
-                    <div>
-                        <Label htmlFor="m-name">Full name</Label>
-                        <Input id="m-name" value={newMember.name} onChange={(value) => setNewMember({ ...newMember, name: value })} className="mt-1.5" />
-                    </div>
-                    <div>
-                        <Label htmlFor="m-email">Email address</Label>
-                        <Input
-                            id="m-email"
-                            type="email"
-                            value={newMember.email}
-                            onChange={(value) => setNewMember({ ...newMember, email: value })}
-                            className="mt-1.5"
-                            icon={Mail01}
-                        />
-                    </div>
-                    <div>
-                        <Label htmlFor="m-password">Starting password</Label>
-                        <Input
-                            id="m-password"
-                            type="text"
-                            value={newMember.password}
-                            onChange={(value) => setNewMember({ ...newMember, password: value })}
-                            className="mt-1.5"
-                            icon={Lock01}
-                            placeholder="Meets the workspace policy"
-                        />
-                    </div>
-                    <div>
-                        <Label htmlFor="m-role">Role</Label>
-                        <select
-                            id="m-role"
-                            value={newMember.role}
-                            onChange={(event) => setNewMember({ ...newMember, role: event.target.value })}
-                            className="mt-1.5 w-full rounded-lg border border-secondary bg-primary px-3 py-2 text-sm text-primary"
-                        >
-                            <option value="user">Member</option>
-                            <option value="admin">Admin</option>
-                        </select>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 border-t border-secondary pt-4 sm:col-span-2">
-                        <p className="text-xs text-quaternary">
-                            The person should change this password after signing in. It is stored only as a scrypt hash.
-                        </p>
-                        <Button size="sm" color="primary" onClick={addMember} isLoading={adding}>
-                            Create account
-                        </Button>
-                    </div>
-                </div>
-            </Card>
-
-            <Card>
-                <CardHeader title={`Members (${members.length})`} subtitle="Roles, access, and password resets" />
-                <div className="divide-y divide-border-secondary">
-                    {members.map((member) => (
-                        <div key={member.id} className="flex flex-wrap items-center gap-3 px-5 py-3.5">
-                            <div className="min-w-0 flex-1">
-                                <p className="truncate text-sm font-semibold text-primary">
-                                    {member.name}
-                                    {member.id === user?.id ? <span className="ml-2 text-xs font-normal text-quaternary">(you)</span> : null}
-                                </p>
-                                <p className="truncate text-xs text-tertiary">{member.email}</p>
-                            </div>
-                            <StatusPill status={member.disabled_at ? "disabled" : member.role} />
-                            <span className="hidden text-xs text-quaternary sm:block">
-                                {member.last_login_at ? `last seen ${relativeTime(member.last_login_at)}` : "never signed in"}
-                            </span>
-                            <select
-                                value={member.role}
-                                disabled={member.id === user?.id}
-                                onChange={(event) => changeRole(member, event.target.value)}
-                                className="rounded-lg border border-secondary bg-primary px-2 py-1.5 text-xs text-secondary disabled:opacity-50"
-                            >
-                                <option value="user">Member</option>
-                                <option value="admin">Admin</option>
-                            </select>
-                            <Button size="sm" color="secondary" onClick={() => setResetFor(member)}>
-                                <Key01 className="size-3.5" data-icon /> Reset
-                            </Button>
-                            <Button
-                                size="sm"
-                                color="secondary"
-                                isDisabled={member.id === user?.id}
-                                onClick={() => toggleMember(member)}
-                            >
-                                {member.disabled_at ? "Enable" : "Disable"}
-                            </Button>
-                        </div>
-                    ))}
-                </div>
-            </Card>
-
-            <Modal isOpen={Boolean(resetFor)} onClose={() => setResetFor(null)} title={`Reset password for ${resetFor?.email ?? ""}`}>
-                <div className="space-y-4">
-                    <div>
-                        <Label htmlFor="reset-password">New password</Label>
-                        <Input
-                            id="reset-password"
-                            type="text"
-                            value={resetPassword}
-                            onChange={setResetPassword}
-                            className="mt-1.5"
-                            icon={Lock01}
-                            placeholder="Must meet that account's policy"
-                        />
-                    </div>
-                    <p className="text-xs text-quaternary">
-                        This signs the person out of every device. Share the new password over a secure channel.
-                    </p>
-                    <div className="flex justify-end gap-2">
-                        <Button size="sm" color="secondary" onClick={() => setResetFor(null)}>
-                            Cancel
-                        </Button>
-                        <Button size="sm" color="primary" onClick={submitReset} isDisabled={resetPassword.length < 8}>
-                            Reset password
-                        </Button>
-                    </div>
-                </div>
-            </Modal>
-
-            <p className="text-xs text-quaternary">
-                Signed in as {user?.email}. At least one admin must stay active; you cannot demote or disable your own account.
-            </p>
-            <button type="button" onClick={() => refresh()} className="sr-only">
-                refresh
-            </button>
         </div>
     );
 };

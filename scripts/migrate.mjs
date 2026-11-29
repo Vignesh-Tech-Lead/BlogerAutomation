@@ -10,13 +10,12 @@
  */
 import { sql } from "../server/src/db.js";
 import { ensureSchema } from "../server/src/schema.js";
-import { getRegistrationPolicy } from "../server/src/policy.js";
+import { supabaseConfig } from "../server/src/supabase-auth.js";
 
 const TABLES = [
     "users",
     "sessions",
-    "registration_policy",
-    "password_policy",
+    "invites",
     "api_settings",
     "api_keys",
     "mcp_servers",
@@ -32,10 +31,10 @@ try {
         SELECT COUNT(*)::int AS tables FROM information_schema.tables
         WHERE table_schema = 'public' AND table_name = ANY(${TABLES})`;
     const [{ users }] = await sql`SELECT COUNT(*)::int AS users FROM users`;
-    const policy = await getRegistrationPolicy();
-    console.log(`✓ schema ready (${tables}/${TABLES.length} tables) · ${users} account(s)`);
+    const auth = supabaseConfig();
+    console.log(`✓ schema ready (${tables}/${TABLES.length} tables) · ${users} workspace member(s)`);
     console.log(
-        `  signup policy: min ${policy.min_length} chars, expiry ${policy.expiry_days || "never"} days`,
+        `  auth: supabase ${auth.configured ? "configured" : "NOT configured"} · invites ${auth.canInvite ? "enabled" : "disabled"}`,
     );
 } catch (error) {
     console.error("✗ migration failed:", error.message);

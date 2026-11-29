@@ -1,34 +1,9 @@
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-
-const SCRYPT_KEYLEN = 64;
-const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+import { createHash, randomBytes } from "node:crypto";
 
 /**
- * Password hashing with scrypt + per-user random salt.
- * Format: scrypt$N$r$p$saltHex$hashHex
+ * Token and identifier helpers. Password hashing deliberately does not live
+ * here: Supabase Auth owns passwords, so this app never derives or stores one.
  */
-export function hashPassword(password) {
-    const salt = randomBytes(16);
-    const derived = scryptSync(password, salt, SCRYPT_KEYLEN, SCRYPT_OPTIONS);
-    return ["scrypt", SCRYPT_OPTIONS.N, SCRYPT_OPTIONS.r, SCRYPT_OPTIONS.p, salt.toString("hex"), derived.toString("hex")].join("$");
-}
-
-export function verifyPassword(password, stored) {
-    try {
-        const [scheme, N, r, p, saltHex, hashHex] = String(stored).split("$");
-        if (scheme !== "scrypt") return false;
-        const expected = Buffer.from(hashHex, "hex");
-        const derived = scryptSync(password, Buffer.from(saltHex, "hex"), expected.length, {
-            N: Number(N),
-            r: Number(r),
-            p: Number(p),
-            maxmem: 64 * 1024 * 1024,
-        });
-        return expected.length === derived.length && timingSafeEqual(expected, derived);
-    } catch {
-        return false;
-    }
-}
 
 export const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 

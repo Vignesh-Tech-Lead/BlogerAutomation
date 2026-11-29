@@ -3,8 +3,6 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import {
     AlertCircle,
     ArrowRight,
-    Check,
-    CheckCircle,
     ClockRewind,
     Eye,
     EyeOff,
@@ -13,7 +11,6 @@ import {
     Mail01,
     RefreshCw03,
     Send01,
-    User01,
     Zap,
 } from "@untitledui/icons";
 
@@ -25,11 +22,8 @@ import { useAuth } from "@/lib/auth";
 import { ApiError, api } from "@/lib/api";
 import { cx } from "@/utils/cx";
 
-/**
- * Fallback rules shown before the server answers. The server is the single
- * source of truth: `api.signupPolicy()` replaces these on mount and every check
- * is re-evaluated by POST /api/auth/policy as the person types.
- */
+/* Static marketing copy for the brand panel. */
+
 const highlights = [
     {
         icon: Send01,
@@ -48,40 +42,23 @@ const highlights = [
     },
 ];
 
-const initialChecks = [
-    { key: "length", label: "At least 12 characters", met: false },
-    { key: "upper", label: "One uppercase letter", met: false },
-    { key: "lower", label: "One lowercase letter", met: false },
-    { key: "number", label: "One number", met: false },
-    { key: "symbol", label: "One symbol", met: false },
-];
-
 export const LoginPage = () => {
-    const { login, register } = useAuth();
+    const { login } = useAuth();
     const navigate = useNavigate();
-    const [params] = useSearchParams();
 
-    const [mode, setMode] = useState<"login" | "register">(params.get("mode") === "register" ? "register" : "login");
-    const [name, setName] = useState("");
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
-    const [confirm, setConfirm] = useState("");
     const [showPassword, setShowPassword] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
-    const [checks, setChecks] = useState(initialChecks);
-    const [minLength, setMinLength] = useState(12);
-    const [firstAccount, setFirstAccount] = useState(false);
+    const [configured, setConfigured] = useState(true);
 
-    // The workspace policy is public: fetch it so the form shows the real rules.
+    // Surfaces a setup problem (missing Supabase keys) before anyone types.
     useEffect(() => {
         let active = true;
-        api.signupPolicy()
-            .then((result) => {
-                if (!active) return;
-                setMinLength(result.policy.min_length);
-                setChecks(result.checks.map((check) => ({ ...check, met: false })));
-                setFirstAccount(result.registration.firstAccountIsAdmin);
+        api.authStatus()
+            .then((status) => {
+                if (active) setConfigured(status.configured);
             })
             .catch(() => undefined);
         return () => {
@@ -89,66 +66,20 @@ export const LoginPage = () => {
         };
     }, []);
 
-    // Live rule evaluation happens on the server so the client never decides.
-    useEffect(() => {
-        if (mode !== "register") return;
-        if (!password) {
-            setChecks((current) => current.map((check) => ({ ...check, met: false })));
-            return;
-        }
-        let active = true;
-        const timer = setTimeout(() => {
-            api.previewSignup(password)
-                .then((result) => {
-                    if (active) setChecks(result.checks.filter((check) => check.enabled));
-                })
-                .catch(() => undefined);
-        }, 180);
-        return () => {
-            active = false;
-            clearTimeout(timer);
-        };
-    }, [password, mode]);
-
-    const allMet = checks.every((check) => check.met);
-    const canSubmit = useMemo(() => {
-        if (submitting) return false;
-        if (mode === "login") return email.length > 3 && password.length > 0;
-        return name.trim().length > 1 && email.length > 3 && allMet && password === confirm;
-    }, [submitting, mode, email, password, name, allMet, confirm]);
+    const canSubmit = !submitting && email.length > 3 && password.length > 0;
 
     const handleSubmit = async (event: React.FormEvent) => {
         event.preventDefault();
         setError(null);
-
-        if (mode === "register") {
-            if (!allMet) return setError("Your password does not meet the current password policy yet.");
-            if (password !== confirm) return setError("The two passwords do not match.");
-        }
-
         setSubmitting(true);
         try {
-            if (mode === "login") await login(email.trim(), password);
-            else await register(name.trim(), email.trim(), password);
+            await login(email.trim(), password);
             navigate("/dashboard", { replace: true });
         } catch (err) {
-            const message =
-                err instanceof ApiError
-                    ? err.failures?.length
-                        ? `${err.message}`
-                        : err.message
-                    : "We could not reach the server. Please try again.";
-            setError(message);
+            setError(err instanceof ApiError ? err.message : "We could not reach the server. Please try again.");
         } finally {
             setSubmitting(false);
         }
-    };
-
-    const switchMode = (next: "login" | "register") => {
-        setMode(next);
-        setError(null);
-        setPassword("");
-        setConfirm("");
     };
 
     return (
@@ -244,32 +175,21 @@ export const LoginPage = () => {
 
                     <div className="mt-2 lg:mt-6">
                         <h2 className="text-display-xs font-semibold tracking-[-0.02em] text-primary">
-                            {mode === "login" ? "Welcome back" : "Create your workspace"}
+                            Welcome back
                         </h2>
                         <p className="mt-1.5 text-md text-tertiary">
-                            {mode === "login" ? "Sign in to manage your blog automation workspace." : "Create your account."}
+                            Sign in to manage your blog automation workspace.
                         </p>
                     </div>
 
-                    <form onSubmit={handleSubmit} className="mt-8 space-y-5" noValidate>
-                        {mode === "register" ? (
-                            <div>
-                                <Label htmlFor="name">Full name</Label>
-                                <Input
-                                    id="name"
-                                    name="name"
-                                    placeholder="Jane Cooper"
-                                    icon={User01}
-                                    autoComplete="name"
-                                    value={name}
-                                    onChange={(value) => setName(value)}
-                                    size="md"
-                                    className="mt-1.5"
-                                    isRequired
-                                />
-                            </div>
-                        ) : null}
+                    {!configured ? (
+                        <div className="mt-8 flex items-start gap-2 rounded-xl border border-warning-200 bg-warning-50 p-3 text-sm text-warning-700">
+                            <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                            <span>Sign-in is not available yet — this workspace is still being connected to Supabase Auth.</span>
+                        </div>
+                    ) : null}
 
+                    <form onSubmit={handleSubmit} className={configured ? "mt-8 space-y-5" : "mt-4 space-y-5"} noValidate>
                         <div>
                             <Label htmlFor="email">Email address</Label>
                             <Input
@@ -289,17 +209,15 @@ export const LoginPage = () => {
                         <div>
                             <div className="flex items-center justify-between">
                                 <Label htmlFor="password">Password</Label>
-                                {mode === "login" ? (
-                                    <button
+                                <button
                                         type="button"
                                         onClick={() =>
                                             setError("Ask your workspace admin to reset your password.")
                                         }
                                         className="text-sm font-semibold text-brand-secondary hover:text-brand-secondary_hover"
-                                    >
-                                        Forgot password?
-                                    </button>
-                                ) : null}
+                                >
+                                    Forgot password?
+                                </button>
                             </div>
                             <div className="relative mt-1.5">
                                 <Input
@@ -308,7 +226,7 @@ export const LoginPage = () => {
                                     type={showPassword ? "text" : "password"}
                                     placeholder="••••••••••"
                                     icon={Lock01}
-                                    autoComplete={mode === "login" ? "current-password" : "new-password"}
+                                    autoComplete="current-password"
                                     value={password}
                                     onChange={(value) => setPassword(value)}
                                     isRequired
@@ -324,97 +242,32 @@ export const LoginPage = () => {
                             </div>
                         </div>
 
-                        {mode === "register" ? (
-                            <>
-                                <div>
-                                    <Label htmlFor="confirm">Confirm password</Label>
-                                    <Input
-                                        id="confirm"
-                                        type={showPassword ? "text" : "password"}
-                                        placeholder="••••••••••"
-                                        icon={Lock01}
-                                        autoComplete="new-password"
-                                        value={confirm}
-                                        onChange={(value) => setConfirm(value)}
-                                        isRequired
-                                        className="mt-1.5"
-                                        isInvalid={Boolean(confirm) && confirm !== password}
-                                    />
-                                </div>
-                                <div className="rounded-xl border border-secondary bg-secondary/60 p-3">
-                                    <div className="flex items-center justify-between">
-                                        <p className="text-xs font-semibold uppercase tracking-wide text-quaternary">Password policy</p>
-                                        <span className="text-[11px] font-medium text-quaternary">{minLength}+ characters</span>
-                                    </div>
-                                    <ul className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                                        {checks.map((check) => (
-                                            <li key={check.key} className="flex items-center gap-1.5 text-xs">
-                                                <span
-                                                    className={cx(
-                                                        "flex size-4 items-center justify-center rounded-full",
-                                                        check.met ? "bg-success-100 text-success-700" : "bg-tertiary text-fg-quaternary",
-                                                    )}
-                                                >
-                                                    <Check className="size-2.5 stroke-[3px]" />
-                                                </span>
-                                                <span className={check.met ? "text-secondary" : "text-tertiary"}>{check.label}</span>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </div>
-                            </>
-                        ) : null}
-
                         {error ? (
                             <div
                                 role="alert"
                                 className="flex items-start gap-2 rounded-xl border border-error-200 bg-error-50 p-3 text-sm text-error-700"
                             >
                                 <AlertCircle className="mt-0.5 size-4 shrink-0" />
-                                <span>{error}</span>
+                                <span>
+                                    {error}
+                                </span>
                             </div>
                         ) : null}
 
                         <Button type="submit" size="lg" color="primary" className="w-full" isLoading={submitting} isDisabled={!canSubmit && !submitting}>
-                            {mode === "login" ? "Sign in" : "Create account"}
+                            Sign in
                             {!submitting ? <ArrowRight className="size-4" /> : null}
                         </Button>
 
                     </form>
 
-                    {mode === "register" ? (
-                        <p className="mt-6 text-center text-sm text-tertiary">
-                            Already have an account?{" "}
-                            <button
-                                type="button"
-                                onClick={() => switchMode("login")}
-                                className="font-semibold text-brand-secondary hover:text-brand-secondary_hover"
-                            >
-                                Sign in
-                            </button>
-                        </p>
-                    ) : (
-                        <p className="mt-6 text-center text-sm text-tertiary">
-                            New to BlogFlow?{" "}
-                            <button
-                                type="button"
-                                onClick={() => switchMode("register")}
-                                className="font-semibold text-brand-secondary hover:text-brand-secondary_hover"
-                            >
-                                Create an account
-                            </button>
-                        </p>
-                    )}
+                    <p className="mt-6 text-center text-sm text-tertiary">
+                        Need access? Ask to be invited — accounts are created by invitation.
+                    </p>
 
                     <div className="mt-8 flex items-center justify-center gap-2 text-xs text-quaternary">
                         <Lock01 className="size-3.5" />
-                        Passwords are hashed with scrypt and validated on the server.
-                    </div>
-                    <div className="mt-4 rounded-xl border border-secondary bg-secondary/40 p-3 text-center text-xs text-tertiary">
-                        <p className="font-medium text-secondary">Production workspace</p>
-                        <p className="mt-0.5">
-                            Accounts are created by you or your admin — there is no shared or demo login.
-                        </p>
+                        Accounts and passwords are managed by Supabase Auth.
                     </div>
                 </div>
             </main>

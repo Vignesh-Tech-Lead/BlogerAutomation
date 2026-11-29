@@ -38,22 +38,21 @@ in the UI is something a real signed-in person created.
      npm run db:migrate
    ```
 
-   Eleven tables are created (`users`, `sessions`, `registration_policy`,
-   `password_policy`, `api_settings`, `api_keys`, `mcp_servers`,
-   `linked_applications`, `posts`, `activity`, `settings_audit`). **No rows are
-   inserted** except the single `registration_policy` row that holds the default
-   signup rules.
+   Ten tables are created (`users`, `sessions`, `invites`, `api_settings`,
+   `api_keys`, `mcp_servers`, `linked_applications`, `posts`, `activity`,
+   `settings_audit`). **No rows are inserted at all.** Accounts live in
+   Supabase Auth (`auth.users`), not here.
 
 ### Security model
 
-* RLS is enabled on all eleven tables and **no policies exist**, so the
+* RLS is enabled on all ten tables and **no policies exist**, so the
   `anon`/`authenticated` roles can read nothing.
 * Those roles additionally have table and sequence privileges revoked, including
   default privileges, so a later migration that forgets RLS still cannot expose
   data through PostgREST.
 * The API connects as `blogflow_app` (not `postgres`, not `service_role`).
-* Passwords are scrypt hashes; sessions are SHA-256 hashes of random tokens in
-  an httpOnly cookie.
+* Passwords are verified by Supabase Auth and never stored by this app. Sessions
+  are SHA-256 hashes of random tokens in an httpOnly cookie.
 
 ## 2. Vercel
 
@@ -67,9 +66,11 @@ in the UI is something a real signed-in person created.
    | `SUPABASE_DB_PASSWORD` | the role password (mark it **sensitive**) |
    | `SUPABASE_DB_HOST` | `aws-1-<region>.pooler.supabase.com` |
    | `DATABASE_URL` | *(alternative)* a complete pooler URI |
+   | `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
+   | `SUPABASE_ANON_KEY` | Project Settings → API, **anon** key |
+   | `SUPABASE_SERVICE_ROLE_KEY` | Project Settings → API, **service_role**, sensitive |
+   | `APP_URL` | `https://blogflow-automation.vercel.app` |
    | `CRON_SECRET` | any random string, recommended |
-   | `BOOTSTRAP_ADMIN_EMAIL` | *(optional)* the operator's email |
-   | `BOOTSTRAP_ADMIN_PASSWORD` | *(optional)* must satisfy the policy |
 
    `db.js` composes and percent-encodes the connection string from
    `SUPABASE_DB_*`, so a password containing `@ / + =` works unchanged.
@@ -80,21 +81,38 @@ in the UI is something a real signed-in person created.
    * `web/dist` as the static output, with SPA routing
    * daily cron → `/api/cron/recycle`
 
-## 3. Creating the first account
+## 3. Accounts: invited from Supabase (there is no sign-up form)
 
-Three equivalent options — pick one:
+Identity is Supabase Auth. The app has no "Create account" link, no admin role and
+no member management — it verifies credentials against Supabase and links the
+result to a workspace profile row (`users.supabase_user_id`).
 
-| Route | How | Result |
+**Invite someone:**
+
+1. Settings → Account → *Send invite* (needs `SUPABASE_SERVICE_ROLE_KEY`), or
+   Supabase Dashboard → Authentication → Users → *Invite user*.
+2. They receive the Supabase email, set a password, and sign in at `/login`.
+3. Their workspace (recycle settings, activity) is created on first sign-in.
+
+Everyone has the same permissions. To remove someone, delete them in Supabase —
+their session cookie stops working immediately and the API no longer recognises
+the account. Deleting the workspace row in `users` removes their posts and keys.
+
+**Password resets** happen from the sign-in page's *Forgot password?* link
+(Supabase sends the email). Nothing in this app stores a password hash.
+
+Required environment for auth:
+
+| Variable | Where to get it | Used for |
 | --- | --- | --- |
-| Operator bootstrap | set `BOOTSTRAP_ADMIN_EMAIL` + `BOOTSTRAP_ADMIN_PASSWORD` and redeploy | that account is created (or promoted) to **admin** |
-| CLI | `ADMIN_EMAIL=… ADMIN_PASSWORD=… npm run admin:create` | same thing, from your machine |
-| First signup | open `/login` → *Create an account* | the very first account is promoted to **admin** automatically |
+| `SUPABASE_URL` | Project Settings → API | all auth calls |
+| `SUPABASE_ANON_KEY` | Project Settings → API (public) | email + password sign-in |
+| `SUPABASE_SERVICE_ROLE_KEY` | Project Settings → API (secret) | sending invites |
+| `APP_URL` | your deployment URL | invite email redirect |
 
-Once an admin exists, that admin manages everything from
-**Settings → Administration**: the workspace password policy applied to every
-new signup, creating member accounts, changing roles, disabling access and
-resetting passwords. Members keep their own password policy row and can tune
-their recycle period under **Settings → API recycle period**.
+Without the first two, `/login` shows "Sign-in is not available yet" and the API
+answers `503` with the missing keys named — it never falls back to a local
+password store.
 
 ## 4. How the recycle engine runs without a long-lived server
 
@@ -126,7 +144,7 @@ Scripts:
 | --- | --- |
 | `npm run dev` | API on :4000 + Vite on :5173 |
 | `npm run db:migrate` | create/upgrade the schema (no data) |
-| `npm run admin:create` | provision an admin from env vars |
+| `npm run auth:stub` | run the local Supabase Auth stub (no network) |
 | `npm run db:reset` | **destructive** — drop everything (`CONFIRM_RESET=yes`) |
 | `npm run smoke` | 31-check API suite; creates and deletes its own throwaway account |
 
@@ -135,7 +153,7 @@ Scripts:
 ```bash
 curl -s https://blogflow-automation.vercel.app/api/health
 # {"ok":true,"service":"blogflow-api","database":"supabase-postgres",
-#  "environment":"production","users":1,"admins":1,"latencyMs":41,...}
+#  "auth":{"provider":"supabase","configured":true,"invites":true},"users":1,"latencyMs":41,...}
 ```
 
 `/api/health` proves the whole chain (Vercel function → Supabase pooler →

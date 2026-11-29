@@ -22,6 +22,7 @@ import {
     Settings01,
     Shield01,
     TrendUp01,
+    User01,
     Zap,
 } from "@untitledui/icons";
 import {
@@ -125,7 +126,7 @@ export const Dashboard = () => {
         );
     }
 
-    const { stats, settings, policy } = data;
+    const { stats, settings } = data;
     const period = settings.recycle_period_days;
     const recycledShare = stats.posts ? Math.round((stats.recycled / stats.posts) * 100) : 0;
     const nextDue = data.upcoming[0];
@@ -517,23 +518,17 @@ export const Dashboard = () => {
                             </button>
                             <button
                                 type="button"
-                                onClick={() => navigate("/settings?tab=password")}
+                                onClick={() => navigate("/settings?tab=account")}
                                 className="flex w-full items-center gap-3 rounded-xl border border-secondary p-3 text-left transition hover:border-brand-200 hover:bg-brand-primary_alt/40"
                             >
                                 <span className={cx("flex size-9 items-center justify-center rounded-lg", tones.brand.icon)}>
-                                    <Shield01 className="size-4.5" />
+                                    <User01 className="size-4.5" />
                                 </span>
                                 <div className="min-w-0 flex-1">
-                                    <p className="text-sm font-semibold text-primary">Password policy</p>
-                                    <p className="truncate text-xs text-tertiary">{policy.summary}</p>
+                                    <p className="text-sm font-semibold text-primary">Your account</p>
+                                    <p className="truncate text-xs text-tertiary">{data.user.email}</p>
                                 </div>
-                                {data.user.passwordExpiresInDays != null && data.user.passwordExpiresInDays < 30 ? (
-                                    <span className="rounded-lg bg-warning-50 px-2 py-1 text-xs font-semibold text-warning-700">
-                                        {data.user.passwordExpiresInDays}d
-                                    </span>
-                                ) : (
-                                    <span className="rounded-lg bg-success-50 px-2 py-1 text-xs font-semibold text-success-700">OK</span>
-                                )}
+                                <ArrowRight className="size-4 text-fg-quaternary" />
                             </button>
                             <button
                                 type="button"

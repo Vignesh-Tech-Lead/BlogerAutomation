@@ -2,33 +2,15 @@ export type User = {
     id: number;
     name: string;
     email: string;
-    role: "admin" | "user";
-    isAdmin: boolean;
     createdAt: string;
     lastLoginAt: string | null;
-    passwordExpiresInDays: number | null;
 };
 
-export type Member = {
-    id: number;
-    name: string;
+export type Invite = {
+    id: string;
     email: string;
-    role: "admin" | "user";
-    created_at: string;
-    last_login_at: string | null;
-    disabled_at: string | null;
-};
-
-export type Policy = {
-    user_id?: number;
-    min_length: number;
-    require_upper: number;
-    require_lower: number;
-    require_number: number;
-    require_symbol: number;
-    expiry_days: number;
-    password_changed_at?: string;
-    summary?: string;
+    status: string;
+    invited_at: string;
 };
 
 export type ApiSettings = {
@@ -106,7 +88,6 @@ export type ActivityItem = {
 export type Overview = {
     user: User;
     settings: ApiSettings;
-    policy: Policy;
     stats: {
         posts: number;
         views: number;
@@ -175,14 +156,12 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
 }
 
 export const api = {
-    login: (email: string, password: string, remember = true) =>
-        request<{ user: User; token: string }>("/auth/login", { method: "POST", body: JSON.stringify({ email, password, remember }) }),
-    register: (name: string, email: string, password: string) =>
-        request<{ user: User; token: string }>("/auth/register", { method: "POST", body: JSON.stringify({ name, email, password }) }),
+    login: (email: string, password: string) =>
+        request<{ user: User; token: string }>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
     logout: () => request<{ ok: true }>("/auth/logout", { method: "POST" }),
     me: () => request<{ user: User }>("/auth/me"),
-    changePassword: (currentPassword: string, newPassword: string) =>
-        request<{ ok: true }>("/auth/change-password", { method: "POST", body: JSON.stringify({ currentPassword, newPassword }) }),
+    authStatus: () =>
+        request<{ provider: string; configured: boolean; invites: boolean; registration: boolean }>("/auth/status"),
 
     overview: () => request<Overview>("/overview"),
 
@@ -206,37 +185,8 @@ export const api = {
 
     updateProfile: (name: string) => request<{ user: User }>("/auth/profile", { method: "PATCH", body: JSON.stringify({ name }) }),
 
-    policy: () => request<{ policy: Policy }>("/auth/password-policy"),
-    savePolicy: (body: Partial<Policy>) => request<{ policy: Policy }>("/auth/password-policy", { method: "PUT", body: JSON.stringify(body) }),
-    previewPolicy: (password: string) =>
-        request<{ valid: boolean; checks: { key: string; label: string; met: boolean; enabled: boolean }[]; failures: string[] }>(
-            "/auth/password-policy/preview",
-            { method: "POST", body: JSON.stringify({ password }) },
-        ),
-
-    // Public (unauthenticated) — the login page shows the real signup rules.
-    signupPolicy: () =>
-        request<{
-            policy: Policy;
-            checks: { key: string; label: string; met: boolean; enabled: boolean }[];
-            registration: { open: boolean; firstAccountIsAdmin: boolean };
-        }>("/auth/policy"),
-    previewSignup: (password: string) =>
-        request<{ valid: boolean; checks: { key: string; label: string; met: boolean; enabled: boolean }[]; failures: string[] }>(
-            "/auth/policy",
-            { method: "POST", body: JSON.stringify({ password }) },
-        ),
-
-    // Administration (admin role only)
-    adminPolicy: () => request<{ policy: Policy; members: number }>("/admin/policy"),
-    saveAdminPolicy: (body: Partial<Policy>) => request<{ policy: Policy }>("/admin/policy", { method: "PUT", body: JSON.stringify(body) }),
-    members: () => request<{ users: Member[]; total: number }>("/admin/users"),
-    addMember: (body: { name: string; email: string; password: string; role: string }) =>
-        request<{ user: Member }>("/admin/users", { method: "POST", body: JSON.stringify(body) }),
-    updateMember: (id: number, body: { role?: string; disabled?: boolean }) =>
-        request<{ user: Member }>(`/admin/users/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
-    resetMemberPassword: (id: number, password: string) =>
-        request<{ ok: true }>(`/admin/users/${id}/password`, { method: "POST", body: JSON.stringify({ password }) }),
+    invites: () => request<{ invites: Invite[]; enabled: boolean }>("/auth/invites"),
+    sendInvite: (email: string) => request<{ invite: Invite }>("/auth/invites", { method: "POST", body: JSON.stringify({ email }) }),
 
     apiSettings: () => request<{ settings: ApiSettings; keys: ApiKey[] }>("/settings/api"),
     saveApiSettings: (body: Partial<ApiSettings>) =>

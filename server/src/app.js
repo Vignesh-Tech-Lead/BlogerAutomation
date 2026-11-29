@@ -4,16 +4,15 @@ import cookieParser from "cookie-parser";
 import { attachUser, authRouter } from "./routes-auth.js";
 import { api } from "./routes-api.js";
 import { ensureSchemaOnce } from "./schema.js";
-import { ensureBootstrapAdmin } from "./provision.js";
-import { normalizeEmail } from "./provision.js";
+import { supabaseConfig } from "./supabase-auth.js";
 
 /**
  * The whole HTTP app. Imported by both the local dev server (index.js) and the
  * Vercel serverless function (../api/index.js), so behaviour is identical.
  *
  * This is a production application: it ships with an empty database. No demo
- * workspace, no sample posts, no shared credentials — the only account that can
- * exist is one the operator provisions or a real person creates.
+ * workspace, no sample posts, no self-service sign-up. Accounts live in Supabase
+ * Auth and are created only by an invite sent from Supabase.
  */
 export const app = express();
 
@@ -39,14 +38,14 @@ app.get("/api/health", async (_req, res) => {
     try {
         const { sql } = await import("./db.js");
         const [{ users }] = await sql`SELECT COUNT(*)::int AS users FROM users`;
-        const [{ admins }] = await sql`SELECT COUNT(*)::int AS admins FROM users WHERE role = 'admin'`;
+        const auth = supabaseConfig();
         res.json({
             ok: true,
             service: "blogflow-api",
             database: "supabase-postgres",
+            auth: { provider: "supabase", configured: auth.configured, invites: auth.canInvite },
             environment: process.env.VERCEL_ENV || process.env.NODE_ENV || "development",
             users,
-            admins,
             latencyMs: Date.now() - started,
             time: new Date().toISOString(),
         });
@@ -88,21 +87,16 @@ app.use((error, _req, res, _next) => {
 
 let booted = null;
 /**
- * One-time production bootstrap per process: schema, then the optional operator
- * admin account. Safe to call on every request — the promise is shared.
+ * One-time bootstrap per process: create/upgrade the schema. Safe to call on
+ * every request — the promise is shared. There is no account provisioning here:
+ * people exist only if Supabase invited them.
  */
 export function ensureBootstrapped() {
     if (!booted) {
-        booted = (async () => {
-            await ensureSchemaOnce();
-            return ensureBootstrapAdmin();
-        })().catch((error) => {
+        booted = ensureSchemaOnce().catch((error) => {
             booted = null;
             throw error;
         });
     }
     return booted;
 }
-
-/** Small helper used by the admin routes to resolve the operator email. */
-export const operatorEmail = () => normalizeEmail(process.env.BOOTSTRAP_ADMIN_EMAIL);

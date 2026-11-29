@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * DESTRUCTIVE. Drops every BlogFlow table and recreates the empty schema.
- * Accounts, posts, keys and settings are all deleted; nothing is re-seeded.
+ * Workspace profiles, posts, keys and settings are deleted. Supabase Auth users
+ * are **not** touched — they live in Supabase, not in this schema.
  *
  *   DATABASE_URL="postgres://..." npm run db:reset
  *
@@ -23,8 +24,7 @@ const TABLES = [
     "mcp_servers",
     "api_keys",
     "api_settings",
-    "password_policy",
-    "registration_policy",
+    "invites",
     "sessions",
     "users",
 ];

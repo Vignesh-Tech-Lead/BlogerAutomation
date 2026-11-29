@@ -1,6 +1,7 @@
 import { app, ensureBootstrapped } from "./app.js";
 import { sql } from "./db.js";
-import { getApiSettings, getRegistrationPolicy, runRecycleSweep } from "./policy.js";
+import { getApiSettings, runRecycleSweep } from "./policy.js";
+import { supabaseConfig } from "./supabase-auth.js";
 
 const PORT = Number(process.env.PORT || 4000);
 
@@ -24,11 +25,11 @@ async function sweepAll() {
 
 async function boot() {
     try {
-        const result = await ensureBootstrapped();
-        const policy = await getRegistrationPolicy();
+        await ensureBootstrapped();
+        const auth = supabaseConfig();
         console.log(
-            `[boot] schema ready · signup policy ${policy.min_length} chars · ${
-                result?.created ? "admin provisioned" : result?.awaitingFirstSignup ? "awaiting first signup (becomes admin)" : "admin present"
+            `[boot] schema ready · auth: supabase ${auth.configured ? "configured" : "NOT configured"} · invites ${
+                auth.canInvite ? "enabled" : "disabled"
             }`,
         );
         await sweepAll();

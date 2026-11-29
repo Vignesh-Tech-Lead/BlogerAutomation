@@ -1,8 +1,8 @@
 # BlogFlow — Blog Post Automation
 
-A complete blog post automation application: a split-screen login with real backend password validation, a colourful analytics dashboard, a post pipeline, linked publishing platforms, and a settings area where you plan your **password policy**, **MCP servers** and the **API recycle period**.
+A complete blog post automation application: a split-screen Supabase sign-in, a colourful analytics dashboard, a post pipeline, linked publishing platforms, and a settings area where you invite people and plan your **MCP servers** and the **API recycle period**. Accounts live in **Supabase Auth** — invite-only, one role, no sign-up form.
 
-Built with **React 19 + Vite + TypeScript + Tailwind CSS v4** and the **[Untitled UI React](https://github.com/untitleduico/react)** component library. The backend is an **Express** API on **Supabase Postgres**, deployed as a Vercel serverless function.
+Built with **React 19 + Vite + TypeScript + Tailwind CSS v4** and the **[Untitled UI React](https://github.com/untitleduico/react)** component library. The backend is an **Express** API on **Supabase Postgres**, with identity delegated to **Supabase Auth**, deployed as a Vercel serverless function.
 
 ---
 
@@ -26,18 +26,16 @@ That is exactly how it works:
 
 | Area | Details |
 | --- | --- |
-| **Login** | Classic split-screen design: gradient brand panel with a live mini-chart on the left, form on the right. Sign in or create a real account, show/hide password, remember me (7-day session vs 1-day), rate limiting (6 attempts / 10 min). There is **no demo account** — the form fetches the live workspace policy and the server decides whether a password is acceptable. |
-| **Backend validation** | Passwords hashed with **scrypt + per-user salt**; the client renders the policy it gets from the server (`/api/auth/policy`) instead of inventing its own rules. Weak passwords are rejected server-side on register *and* change-password. |
+| **Login** | Split-screen design: gradient brand panel with a live mini-chart on the left, sign-in form on the right. Credentials are checked by **Supabase Auth**; the API issues its own httpOnly session cookie so the browser never holds a Supabase token. Show/hide password, rate limiting (6 attempts / 10 min), and a clear setup notice if the deployment has no Supabase keys yet. There is **no demo account and no sign-up form**. |
+| **Identity** | Accounts are created **only by invitation** — from Settings → Account (*Send invite*, via the Supabase service key) or from the Supabase dashboard. One role for everyone. Passwords, email confirmation and password resets are Supabase's job; this app stores no password hash. |
 | **Dashboard** | Greeting hero with recycle-pipeline summary, four colourful KPI cards, publishing-vs-recycling area chart (Recharts), library-mix donut, recycle countdown list, automation activity feed, recent posts table, workspace configuration snapshot. |
 | **Blogs** | Card grid of every post (published / scheduled / draft / recycled), featured post, filter tabs, debounced search, cover gradients, recycle countdowns. |
 | **My Blogs** | Personal library with per-status counts, inline actions (publish, recycle now, restore, edit, details, delete), detail drawer with full metadata and an edit modal. |
 | **Linked Application** | Connected platforms (WordPress, Medium, Dev.to, LinkedIn, Ghost, Hashnode…), per-platform auto-publish toggle, reconnect/disable/disconnect, “send test post”, and an explainer of what happens on publish day vs recycle day. |
-| **Settings → Account** | Editable profile (name), role badge, member-since / last sign-in, and change password with the live policy checklist. |
-| **Settings → Password policy** | Minimum length slider, four character rules, expiry presets, strength meter, live password tester. Saved to the server and enforced on every password change. |
+| **Settings → Account** | Editable display name, member-since / last sign-in, a pointer to Supabase for password resets, and an invite form listing pending invites. |
 | **Settings → API recycle period** | Day slider + presets + numeric input, auto-recycle switch, grace period, **live schedule preview table** (removal date + days left for each live post), and instant re-stamping of live posts on save. |
 | **Settings → MCP servers** | Register HTTP/SSE/stdio servers with tools, enable/disable, ping, remove, plus a copy-ready MCP client snippet. |
 | **Settings → API keys** | Create with scopes, one-time secret reveal, rotate, revoke; each key shows its rotation window and days left, driven by the recycle period. API keys authenticate real requests (`x-api-key`). |
-| **Settings → Administration** | *Admins only.* Workspace password policy applied to every new signup (with a live tester), create member accounts, change roles, disable access, reset passwords. Guards prevent losing the last active admin. |
 | **Extras** | Toasts (Sonner), skeleton loaders, empty states, responsive down to mobile, settings audit trail + activity log. |
 
 Untitled UI React components used (vendored into `web/src/components`, as the library is copy-and-paste): Button, Input, TextArea, Label, HintText, Checkbox, Toggle, Avatar, Badges, Dropdown, Select/ComboBox, Tooltip, ProgressBar, FeaturedIcon, plus the official Tailwind theme (`styles/theme.css`, `typography.css`).
@@ -62,15 +60,15 @@ The schema is created automatically on the first API request (idempotent
 `CREATE TABLE IF NOT EXISTS` bootstrap). You can also do it explicitly:
 
 ```bash
-npm run db:migrate    # create the 11 tables + enable RLS (inserts no data)
-npm run admin:create  # provision the first admin from ADMIN_EMAIL / ADMIN_PASSWORD
+npm run db:migrate    # create the 10 tables + enable RLS (inserts no data)
 npm run db:reset      # destructive: drop everything (needs CONFIRM_RESET=yes)
 ```
 
 The database starts **completely empty** — no demo workspace, no sample posts,
-no shared credentials. Either set `BOOTSTRAP_ADMIN_EMAIL` /
-`BOOTSTRAP_ADMIN_PASSWORD` before booting, run `npm run admin:create`, or simply
-sign up: the very first account is promoted to workspace admin.
+no shared credentials. Accounts are **not** created here: they live in Supabase
+Auth and arrive by invitation (see [DEPLOYMENT.md](./DEPLOYMENT.md#3-accounts-invited-from-supabase-there-is-no-sign-up-form)).
+Invite the first person from Supabase → Authentication → Users → *Invite user*,
+then sign in at `/login`; their workspace is created on first sign-in.
 
 ### 2. App
 
@@ -81,9 +79,13 @@ npm run dev          # API on :4000 + Vite on :5173
 
 Open <http://localhost:5173>.
 
-Then create an account at `/login` → *Create an account* (12+ characters with
-upper, lower, number and symbol by default). The first account becomes the
-workspace admin and can add everyone else from **Settings → Administration**.
+Set `SUPABASE_URL` and `SUPABASE_ANON_KEY` first, then sign in at `/login` with an
+account you invited from Supabase. Invite the rest of the team from
+**Settings → Account** (that also needs `SUPABASE_SERVICE_ROLE_KEY`).
+
+Working offline? `npm run auth:stub` starts a local Supabase-Auth-compatible stub
+with two test accounts (`smoke@blogflow.test` / `Strong#Pass2026`); point
+`SUPABASE_URL` at it to exercise the whole flow without network access.
 
 ### Other scripts
 
@@ -91,15 +93,16 @@ workspace admin and can add everyone else from **Settings → Administration**.
 npm run dev:server   # API only (node --watch)
 npm run dev:web      # frontend only
 npm run build        # production build of the SPA
-npm run smoke        # 31-check API suite (needs a running API; cleans up after itself)
+npm run smoke        # 32-check API suite (needs a running API + Supabase auth)
 ```
 
 ### Deploy to Vercel
 
 See [DEPLOYMENT.md](./DEPLOYMENT.md). In short: import the repo, set the
 Supabase database settings (`SUPABASE_DB_USER` / `SUPABASE_DB_PASSWORD` /
-`SUPABASE_DB_HOST`, or one `DATABASE_URL`), optionally `CRON_SECRET` and the
-bootstrap admin pair, and deploy.
+`SUPABASE_DB_HOST`, or one `DATABASE_URL`), the Supabase Auth keys
+(`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`), optionally
+`CRON_SECRET`, and deploy.
 `vercel.json` routes `/api/(.*)` to the Express app in `api/index.js`, serves
 `web/dist`, and registers the hourly recycle cron.
 
@@ -112,8 +115,10 @@ bootstrap admin pair, and deploy.
 | `SUPABASE_DB_PASSWORD` | – | Password for that role (sensitive) |
 | `SUPABASE_DB_HOST` | `aws-1-ap-south-1.pooler.supabase.com` | Pooler host |
 | `SUPABASE_DB_PORT` | `6543` | Transaction pooler port |
-| `BOOTSTRAP_ADMIN_EMAIL` | – | Optional: provision this admin on boot |
-| `BOOTSTRAP_ADMIN_PASSWORD` | – | Must satisfy the workspace policy |
+| `SUPABASE_URL` | – | `https://<ref>.supabase.co` — used for all auth calls |
+| `SUPABASE_ANON_KEY` | – | Public key used for email + password sign-in |
+| `SUPABASE_SERVICE_ROLE_KEY` | – | Secret; lets the API send invites |
+| `APP_URL` | request origin | Base URL for invite redirects |
 | `PORT` | `4000` | API port for local dev |
 | `CRON_SECRET` | – | Protects `/api/cron/recycle` |
 | `PG_POOL_MAX` | `4` | Pool size per serverless instance |
@@ -128,14 +133,15 @@ server/
   src/app.js           Express app: JSON, cookie auth, schema bootstrap, routes
   src/index.js         Local dev server + 60s in-process recycle scheduler
   src/db.js            Supabase Postgres pool (ISO timestamp parsing)
-  src/schema.js        Idempotent DDL for 11 tables + row level security
-  src/security.js      scrypt hashing, session tokens, API key generation
-  src/policy.js        password policy + recycle engine + API key lifecycle
-  src/provision.js     account creation, first-admin claim, operator bootstrap
-  src/routes-auth.js   register / login / logout / me / profile / password policy
-  src/routes-api.js    posts, linked apps, settings, admin (members, policy)
+  src/schema.js        Idempotent DDL for 10 tables + row level security
+  src/security.js      session tokens, API key generation
+  src/supabase-auth.js Supabase Auth client (sign in, invites, revoke)
+  src/policy.js        recycle engine + API key lifecycle
+  src/provision.js     links a Supabase user to a workspace profile
+  src/routes-auth.js   login / logout / me / profile / invites
+  src/routes-api.js    posts, linked apps, settings, keys, MCP
   src/slug.js          post slugs
-scripts/               migrate / create-admin / reset / backdate / smoke-test
+scripts/               migrate / reset / backdate / smoke-test / mock-auth (dev)
 web/
   src/App.tsx          routes + guards
   src/lib/api.ts       typed API client
@@ -149,13 +155,13 @@ vercel.json            build, rewrites, cron, security headers
 ## API surface (all under `/api`)
 
 ```
-POST /auth/register · POST /auth/login · POST /auth/logout · GET /auth/me
-POST /auth/change-password
+POST /auth/login · POST /auth/logout · GET /auth/me · PATCH /auth/profile
+GET  /auth/status · GET /auth/health
+GET/POST /auth/invites
 GET  /overview
 GET/POST /posts · GET/PUT/DELETE /posts/:id
 POST /posts/:id/publish · /recycle · /restore
 GET/PATCH/POST/DELETE /linked-apps[/:id]
-GET/PUT  /settings/password-policy · POST /settings/password-policy/preview
 GET/PUT  /settings/api · GET /settings/api/preview?days=N
 GET/POST /settings/api-keys · POST /settings/api-keys/:id/rotate · DELETE /settings/api-keys/:id
 GET/POST /settings/mcp · PATCH/DELETE /settings/mcp/:id · POST /settings/mcp/:id/ping
@@ -166,9 +172,10 @@ Authenticate machine-to-machine calls with `x-api-key: bf_live_…` (keys are st
 
 ## Security notes
 
-- scrypt password hashing (N=16384, r=8, p=1) with a random 16-byte salt per password.
-- Sessions use random 32-byte tokens stored **hashed** in Postgres, delivered as `HttpOnly`, `SameSite=Lax` cookies.
+- Supabase Auth verifies every password. This app stores **no password hashes** and never sees a password outside the sign-in request.
+- Sessions use random 32-byte tokens stored **hashed** in Postgres, delivered as `HttpOnly`, `SameSite=Lax` cookies. The browser never receives a Supabase token; the server keeps it only to revoke the Supabase session on sign-out.
+- The service-role key is server-only and used solely to send invites. No Supabase key is ever sent to the browser.
 - All ten Supabase tables have **row level security enabled** with no policies, so the public anon key cannot read or write anything; the browser only ever talks to the API.
-- Login rate limiting per IP + email.
-- The password policy is enforced **only on the server**; the UI merely previews it.
+- Login rate limiting per IP + email, on top of Supabase's own limits.
+- Invite-only: there is no route that creates an account, and no role that grants more than another.
 - API keys are shown once, stored as SHA-256 hashes.

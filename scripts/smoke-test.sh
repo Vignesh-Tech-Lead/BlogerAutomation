@@ -7,11 +7,14 @@
 # Safe against a production-shaped database: every run creates its own throwaway
 # account (tester+<stamp>@blogflow.test) and cleans up after itself. It never
 # touches existing accounts and asserts that no demo/seed data exists.
+# Sign-in goes through Supabase Auth, so this suite expects the API to be running
+# with SUPABASE_URL pointing at that project. For an offline run use the local
+# auth stub:  node scripts/mock-auth.mjs   (prints the two env vars to export)
 B=${B:-http://localhost:4000/api}
 export DATABASE_URL=${DATABASE_URL:-"postgres://postgres@/postgres?host=/tmp/pgdata"}
 STAMP=$(date +%s)
-TEST_EMAIL="tester+$STAMP@blogflow.test"
-TEST_PASS="Strong#Pass2026"
+TEST_EMAIL="${SMOKE_EMAIL:-tester+$STAMP@blogflow.test}"
+TEST_PASS="${SMOKE_PASSWORD:-Strong#Pass2026}"
 J='content-type: application/json'
 pass=0; fail=0
 check() { # name, expected, actual
@@ -23,27 +26,27 @@ echo "== 1. Production hygiene: no seeded demo account"
 DEMO=$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/auth/login -H "$J" -d '{"email":"demo@blogflow.app","password":"BlogFlow@2026"}')
 check "demo@blogflow.app cannot sign in" 401 "$DEMO"
 
-echo "== 2. Public signup policy is served without auth"
-POL=$(curl -s $B/auth/policy)
-check "policy min_length exposed" 12 "$(echo "$POL" | jget 'j.policy.min_length')"
-check "policy has 4+ rule checks" true "$(echo "$POL" | jget 'j.checks.length >= 4')"
+echo "== 2. Health reports the auth provider"
+HEALTH=$(curl -s $B/health)
+check "database reachable" true "$(echo "$HEALTH" | jget 'String(j.ok)')"
+check "auth provider is supabase" supabase "$(echo "$HEALTH" | jget 'j.auth.provider')"
 
-echo "== 3. Weak password rejected by the backend"
-WEAK=$(curl -s -o /tmp/w.json -w "%{http_code}" -X POST $B/auth/register -H "$J" -d '{"name":"Test User","email":"weak@test.dev","password":"abc"}')
-check "weak password rejected" 400 "$WEAK"
+echo "== 3. Auth is provided by Supabase (no self-service sign up)"
+check "registration endpoint is gone" 404 "$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/auth/register -H "$J" -d '{"name":"X","email":"x@y.dev","password":"Whatever#2026"}')"
+check "auth status reports supabase" supabase "$(curl -s $B/auth/status | jget 'j.provider')"
+check "registration disabled" false "$(curl -s $B/auth/status | jget 'String(j.registration)')"
 
-echo "== 4. Register a real account (own workspace)"
-GOOD=$(curl -s -c /tmp/u.txt -o /tmp/g.json -w "%{http_code}" -X POST $B/auth/register -H "$J" \
-  -d "{\"name\":\"Test User\",\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASS\"}")
-check "valid registration" 201 "$GOOD"
-NEWROLE=$(cat /tmp/g.json | jget 'j.user.role')
-echo "  role of the new account: $NEWROLE"
-
-echo "== 5. Duplicate email rejected / wrong password rejected"
-DUP=$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/auth/register -H "$J" -d "{\"name\":\"Test User\",\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASS\"}")
-check "duplicate email rejected" 409 "$DUP"
-BAD=$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/auth/login -H "$J" -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"wrong\"}")
+echo "== 4. Wrong password rejected by Supabase, right one signs in"
+BAD=$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/auth/login -H "$J" -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"definitely-wrong\"}")
 check "wrong password rejected" 401 "$BAD"
+GOOD=$(curl -s -c /tmp/u.txt -o /tmp/g.json -w "%{http_code}" -X POST $B/auth/login -H "$J" -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASS\"}")
+check "valid sign-in" 200 "$GOOD"
+check "session cookie issued" true "$(grep -c bf_session /tmp/u.txt | awk '{print ($1>0)?"true":"false"}')"
+
+echo "== 5. Single role: no role or admin surface exists"
+check "user has no role field" undefined "$(cat /tmp/g.json | jget 'j.user.role')"
+check "admin api is gone" 404 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt $B/admin/users)"
+check "password policy api is gone" 404 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt $B/settings/password-policy)"
 
 echo "== 6. Fresh workspace is genuinely empty (no seed data)"
 EMPTY=$(curl -s -b /tmp/u.txt $B/overview | jget 'j.stats.posts === 0 && j.recentPosts.length === 0 && j.activity.filter(a=>a.kind!=="account"&&a.kind!=="login").length === 0')
@@ -88,13 +91,16 @@ check "new secret works" 200 "$(curl -s -o /dev/null -w "%{http_code}" -H "x-api
 curl -s -b /tmp/u.txt -X DELETE $B/settings/api-keys/$KID > /dev/null
 check "revoked key rejected" 401 "$(curl -s -o /dev/null -w "%{http_code}" -H "x-api-key: $ROT" $B/posts)"
 
-echo "== 13. Per-user password policy + backend enforcement"
-curl -s -b /tmp/u.txt -X PUT $B/auth/password-policy -H "$J" -d '{"min_length":8,"require_upper":false,"require_lower":true,"require_number":false,"require_symbol":false,"expiry_days":60}' -o /dev/null
-check "loose policy accepts 'abcdefgh'" true "$(curl -s -b /tmp/u.txt -X POST $B/auth/password-policy/preview -H "$J" -d '{"password":"abcdefgh"}' | jget 'j.valid')"
-check "min_length 5 rejected" 400 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X PUT $B/auth/password-policy -H "$J" -d '{"min_length":5,"require_upper":true,"require_lower":true,"require_number":true,"require_symbol":true,"expiry_days":60}')"
-curl -s -b /tmp/u.txt -X PUT $B/auth/password-policy -H "$J" -d '{"min_length":12,"require_upper":true,"require_lower":true,"require_number":true,"require_symbol":true,"expiry_days":90}' -o /dev/null
-check "strict policy rejects 'abcdefgh'" false "$(curl -s -b /tmp/u.txt -X POST $B/auth/password-policy/preview -H "$J" -d '{"password":"abcdefgh"}' | jget 'j.valid')"
-check "change-password enforces policy" 400 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X POST $B/auth/change-password -H "$J" -d "{\"currentPassword\":\"$TEST_PASS\",\"newPassword\":\"weak\"}")"
+echo "== 13. Invites are the only way to create an account"
+INV=$(curl -s -b /tmp/u.txt -X POST $B/auth/invites -H "$J" -d "{\"email\":\"invitee+$STAMP@blogflow.test\"}")
+INVST=$(echo "$INV" | jget 'j.invite ? "created" : "error"')
+echo "  invite: $INVST"
+if [ "$INVST" = "created" ]; then
+  check "invite recorded" 1 "$(curl -s -b /tmp/u.txt $B/auth/invites | jget 'j.invites.filter(i=>i.email.includes("invitee")).length')"
+else
+  echo "  SKIP  invite delivery (Supabase service-role key not configured on this API)"
+fi
+check "invites require auth" 401 "$(curl -s -o /dev/null -w "%{http_code}" -X POST $B/auth/invites -H "$J" -d '{"email":"a@b.co"}')"
 
 echo "== 14. MCP register / ping / delete"
 MC=$(curl -s -b /tmp/u.txt -X POST $B/settings/mcp -H "$J" -d '{"name":"Test server","endpoint":"https://mcp.test/sse","transport":"sse","tools":"ping"}' | jget 'j.server.id')
@@ -106,26 +112,15 @@ LA=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps -H "$J" -d '{"platform":"Subst
 check "linked app created" found "$(curl -s -b /tmp/u.txt $B/linked-apps | jget 'j.apps.some(a=>a.platform==="Substack")?"found":"missing"')"
 curl -s -b /tmp/u.txt -X DELETE $B/linked-apps/$LA > /dev/null
 
-echo "== 16. Admin surface behaves by role"
-if [ "$NEWROLE" = "admin" ]; then
-  # Brand-new database: the very first account owns the workspace.
-  check "first account was promoted to admin" 200 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt $B/admin/users)"
-else
-  check "admin route rejects a non-admin" 403 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt $B/admin/users)"
-fi
-check "admin route rejects anonymous" 401 "$(curl -s -o /dev/null -w "%{http_code}" $B/admin/policy)"
+echo "== 16. Profile is editable, email comes from Supabase"
+check "profile update" "$TEST_EMAIL" "$(curl -s -b /tmp/u.txt -X PATCH $B/auth/profile -H "$J" -d '{"name":"Smoke Tester"}' | jget 'j.user.email')"
 
 echo "== 17. Auth required on protected routes"
 check "overview requires auth" 401 "$(curl -s -o /dev/null -w "%{http_code}" $B/overview)"
 
-echo "== 18. Clean up the throwaway account"
-CLEAN=$(node -e "
-import('./server/src/db.js').then(async ({sql}) => {
-  await sql\`DELETE FROM users WHERE email = \${'$TEST_EMAIL'}\`;
-  await sql.end({timeout: 3});
-  console.log('ok');
-});" 2>/dev/null || echo "skip")
-if [ "$CLEAN" = "ok" ]; then echo "  PASS  test account removed"; pass=$((pass+1)); else echo "  SKIP  test account removed (no direct DB access)"; fi
+echo "== 18. Account lifecycle stays in Supabase"
+echo "  NOTE  this suite does not delete the Supabase account it signed in with;"
+echo "        remove test users in Supabase → Authentication when you are done."
 
 echo
 echo "RESULT: $pass passed, $fail failed"

@@ -4,139 +4,6 @@ import { addDays } from "./security.js";
 const DAY = 24 * 60 * 60 * 1000;
 
 /* ------------------------------------------------------------------ *
- *  Password policy
- * ------------------------------------------------------------------ */
-
-/**
- * Applied to a brand new account. Production default: 12 characters with every
- * character class, rotating every 90 days. Admins can strengthen this from
- * Settings → Administration, and each user can tune their own row.
- */
-export const DEFAULT_POLICY = {
-    min_length: 12,
-    require_upper: 1,
-    require_lower: 1,
-    require_number: 1,
-    require_symbol: 1,
-    expiry_days: 90,
-};
-
-const POLICY_COLUMNS =
-    "min_length, require_upper, require_lower, require_number, require_symbol, expiry_days";
-
-/** Policy for one signed-in user. */
-export async function getPasswordPolicy(userId) {
-    const rows = await sql`SELECT * FROM password_policy WHERE user_id = ${userId} LIMIT 1`;
-    if (!rows.length) return { ...DEFAULT_POLICY, password_changed_at: nowIso() };
-    return rows[0];
-}
-
-/**
- * Workspace-wide policy applied to every new signup, including the anonymous
- * "does this password pass?" preview on the login page.
- */
-export async function getRegistrationPolicy() {
-    const rows = await sql`SELECT * FROM registration_policy WHERE id = 1 LIMIT 1`;
-    return rows.length ? rows[0] : { ...DEFAULT_POLICY, updated_at: nowIso() };
-}
-
-const POLICY_COLUMN_LIST = ["min_length", "require_upper", "require_lower", "require_number", "require_symbol", "expiry_days"];
-
-const pickPolicy = (row) =>
-    POLICY_COLUMN_LIST.reduce((acc, key) => ({ ...acc, [key]: row[key] }), {});
-
-/** Server-side fail-fast for user input outside the allowed ranges. */
-export function assertUserId(userId) {
-    if (!Number.isInteger(Number(userId))) throw httpError(401, "Sign in to continue.");
-    return Number(userId);
-}
-
-const SYMBOL_RE = /[^A-Za-z0-9]/;
-
-/**
- * Single source of truth for password validation. Used on account creation,
- * password change, the policy editor and the login page preview — the browser
- * never decides whether a password is acceptable.
- */
-export function validatePassword(password, policy = DEFAULT_POLICY) {
-    const rules = [
-        {
-            key: "length",
-            label: `At least ${policy.min_length} characters`,
-            met: password.length >= policy.min_length,
-            enabled: true,
-        },
-        {
-            key: "upper",
-            label: "One uppercase letter",
-            met: /[A-Z]/.test(password),
-            enabled: Boolean(policy.require_upper),
-        },
-        {
-            key: "lower",
-            label: "One lowercase letter",
-            met: /[a-z]/.test(password),
-            enabled: Boolean(policy.require_lower),
-        },
-        {
-            key: "number",
-            label: "One number",
-            met: /[0-9]/.test(password),
-            enabled: Boolean(policy.require_number),
-        },
-        {
-            key: "symbol",
-            label: "One symbol",
-            met: SYMBOL_RE.test(password),
-            enabled: Boolean(policy.require_symbol),
-        },
-    ];
-
-    const active = rules.filter((rule) => rule.enabled);
-    const failures = active.filter((rule) => !rule.met);
-    const checks = rules.map(({ key, label, met, enabled }) => ({ key, label, met, enabled }));
-
-    return {
-        valid: failures.length === 0 && password.length > 0,
-        checks,
-        failures: failures.map((rule) => rule.label),
-    };
-}
-
-export function policySummary(policy) {
-    const bits = [`min ${policy.min_length} chars`];
-    if (policy.require_upper) bits.push("uppercase");
-    if (policy.require_lower) bits.push("lowercase");
-    if (policy.require_number) bits.push("number");
-    if (policy.require_symbol) bits.push("symbol");
-    return bits.join(" · ");
-}
-
-export function normalizePolicyInput(input) {
-    const minLength = Number(input.min_length);
-    if (!Number.isInteger(minLength) || minLength < 8 || minLength > 64) {
-        throw httpError(400, "Minimum length must be a whole number between 8 and 64.");
-    }
-    const expiryDays = Number(input.expiry_days);
-    if (!Number.isInteger(expiryDays) || expiryDays < 0 || expiryDays > 730) {
-        throw httpError(400, "Password expiry must be between 0 and 730 days (0 = never expires).");
-    }
-    const normalized = {
-        min_length: minLength,
-        require_upper: input.require_upper ? 1 : 0,
-        require_lower: input.require_lower ? 1 : 0,
-        require_number: input.require_number ? 1 : 0,
-        require_symbol: input.require_symbol ? 1 : 0,
-        expiry_days: expiryDays,
-    };
-    const enabledCount = ["require_upper", "require_lower", "require_number", "require_symbol"].filter((key) => normalized[key]).length;
-    if (enabledCount === 0 && minLength < 14) {
-        throw httpError(400, "Without character rules the minimum length must be at least 14 characters.");
-    }
-    return normalized;
-}
-
-/* ------------------------------------------------------------------ *
  *  Recycle policy (core of the product)
  * ------------------------------------------------------------------ *
  *  The user chooses a recycle period in days (1 – 365). The day a post is
@@ -283,12 +150,12 @@ export async function sweepApiKeys(userId, settings) {
  *  Small helpers
  * ------------------------------------------------------------------ */
 
-export function httpError(status, message, extra = {}) {
+export const httpError = (status, message, extra = {}) => {
     const error = new Error(message);
     error.status = status;
     error.extra = extra;
     return error;
-}
+};
 
 export async function logActivity(userId, kind, message, postId = null, createdAt = nowIso()) {
     await sql`
@@ -302,4 +169,4 @@ export async function logSettingsAudit(userId, section, summary) {
         VALUES (${userId}, ${section}, ${summary}, ${nowIso()})`;
 }
 
-export { POLICY_COLUMNS, DAY };
+export { DAY };

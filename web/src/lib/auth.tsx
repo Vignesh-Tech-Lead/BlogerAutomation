@@ -4,8 +4,7 @@ import { api, onUnauthorized, type User } from "./api";
 type AuthState = {
     user: User | null;
     loading: boolean;
-    login: (email: string, password: string, remember?: boolean) => Promise<User>;
-    register: (name: string, email: string, password: string) => Promise<User>;
+    login: (email: string, password: string) => Promise<User>;
     logout: () => Promise<void>;
     refresh: () => Promise<void>;
 };
@@ -36,13 +35,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         () => ({
             user,
             loading,
-            login: async (email, password, remember = true) => {
-                const { user: next } = await api.login(email, password, remember);
-                setUser(next);
-                return next;
-            },
-            register: async (name, email, password) => {
-                const { user: next } = await api.register(name, email, password);
+            login: async (email, password) => {
+                const { user: next } = await api.login(email, password);
                 setUser(next);
                 return next;
             },
