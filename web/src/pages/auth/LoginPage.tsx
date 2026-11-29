@@ -18,7 +18,6 @@ import {
 } from "@untitledui/icons";
 
 import { Button } from "@/components/base/buttons/button";
-import { Checkbox } from "@/components/base/checkbox/checkbox";
 import { Input } from "@/components/base/input/input";
 import { Label } from "@/components/base/input/label";
 import { BrandLockup } from "@/components/app/Brand";
@@ -67,7 +66,6 @@ export const LoginPage = () => {
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [confirm, setConfirm] = useState("");
-    const [remember, setRemember] = useState(true);
     const [showPassword, setShowPassword] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
@@ -130,7 +128,7 @@ export const LoginPage = () => {
 
         setSubmitting(true);
         try {
-            if (mode === "login") await login(email.trim(), password, remember);
+            if (mode === "login") await login(email.trim(), password);
             else await register(name.trim(), email.trim(), password);
             navigate("/dashboard", { replace: true });
         } catch (err) {
@@ -240,20 +238,16 @@ export const LoginPage = () => {
             {/* ---------------- Right: form ---------------- */}
             <main className="flex flex-1 flex-col justify-center px-5 py-10 sm:px-10 lg:px-14">
                 <div className="mx-auto w-full max-w-[420px]">
-                    <div className="mb-8 flex items-center justify-between lg:hidden">
+                    <div className="mb-10 flex justify-center lg:hidden">
                         <BrandLockup subtitle="Blog automation platform" />
                     </div>
 
-                    <div className="mt-2 lg:mt-10">
+                    <div className="mt-2 lg:mt-6">
                         <h2 className="text-display-xs font-semibold tracking-[-0.02em] text-primary">
                             {mode === "login" ? "Welcome back" : "Create your workspace"}
                         </h2>
                         <p className="mt-1.5 text-md text-tertiary">
-                            {mode === "login"
-                                ? "Sign in to manage your blog automation workspace."
-                                : firstAccount
-                                  ? "No accounts exist yet. The first account you create owns this workspace as its admin."
-                                  : "Create your account. Your workspace starts completely empty."}
+                            {mode === "login" ? "Sign in to manage your blog automation workspace." : "Create your account."}
                         </p>
                     </div>
 
@@ -299,9 +293,7 @@ export const LoginPage = () => {
                                     <button
                                         type="button"
                                         onClick={() =>
-                                            setError(
-                                                "Password resets are handled by your workspace admin. Ask an admin to reset your password from Settings → Administration.",
-                                            )
+                                            setError("Ask your workspace admin to reset your password.")
                                         }
                                         className="text-sm font-semibold text-brand-secondary hover:text-brand-secondary_hover"
                                     >
@@ -382,10 +374,6 @@ export const LoginPage = () => {
                                 <span>{error}</span>
                             </div>
                         ) : null}
-
-                        <div className="flex items-center justify-between">
-                            <Checkbox isSelected={remember} onChange={setRemember} size="sm" label="Remember me for 7 days" />
-                        </div>
 
                         <Button type="submit" size="lg" color="primary" className="w-full" isLoading={submitting} isDisabled={!canSubmit && !submitting}>
                             {mode === "login" ? "Sign in" : "Create account"}
