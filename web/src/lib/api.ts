@@ -153,6 +153,10 @@ export type AppProtocol = {
     verify_list?: string;
     /** Field that makes a post public (Mataroa: `published_at`). */
     published_field?: string;
+    /** Tag rules the application enforces (Qiita: 1–5 tags, 32 characters each). */
+    min_tags?: number;
+    max_tags?: number;
+    max_tag_length?: number;
 };
 
 /** An application in the library — configured by its API key alone. */

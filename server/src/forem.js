@@ -3,9 +3,12 @@ import { decryptCredential } from "./security.js";
 /**
  * Calls a linked application.
  *
- * The only protocol understood today is Forem (dev.to and self-hosted Forem
- * instances), which authenticates with an `api-key` header and, for version 1,
- * a versioned accept header — https://developers.forem.com/api.
+ * Three protocols are understood: Forem (dev.to and self-hosted instances, with
+ * an `api-key` header and a versioned accept header — https://developers.forem.com/api),
+ * Mataroa (Bearer token, `published_at` decides visibility) and Qiita (Bearer
+ * token, `/api/v2/items`, no draft state — https://qiita.com/api/v2/docs).
+ * Each protocol keeps its own small client at the foot of this file; the exported
+ * functions dispatch on the application's `api` object.
  */
 
 const REQUEST_TIMEOUT_MS = 8000;
@@ -79,6 +82,13 @@ export async function testApplication({ url, apiKey, api }) {
             return { ok: false, status: 0, message: "The application URL is not a valid address." };
         }
     }
+    if (isQiita(mcp)) {
+        try {
+            return await testQiita({ baseUrl: normaliseBaseUrl(url), apiKey, api: mcp });
+        } catch {
+            return { ok: false, status: 0, message: "The application URL is not a valid address." };
+        }
+    }
     const accept = mcp.accept ?? "application/vnd.forem.api-v1+json";
     const keyHeader = mcp.key_header ?? "api-key";
     const verify = mcp.verify ?? { method: "GET", path: "/api/users/me" };
@@ -128,6 +138,15 @@ export async function testApplication({ url, apiKey, api }) {
  */
 export async function publishArticle({ url, apiKey, api, article }) {
     const mcp = api ?? {};
+    if (isQiita(mcp)) {
+        return publishQiita({
+            baseUrl: normaliseBaseUrl(url),
+            apiKey,
+            api: mcp,
+            article,
+            published: article.published !== false,
+        });
+    }
     if (isMataroa(mcp)) {
         // Mataroa takes the post's fields directly, not an `article` wrapper.
         return publishMataroa({
@@ -170,6 +189,9 @@ export async function publishArticle({ url, apiKey, api, article }) {
 export async function updateArticle({ url, apiKey, api, remoteId, article }) {
     const mcp = api ?? {};
     if (!remoteId) throw new Error("The application has no record of this article, so it cannot be updated.");
+    if (isQiita(mcp)) {
+        return updateQiita({ baseUrl: normaliseBaseUrl(url), apiKey, api: mcp, remoteId, article });
+    }
     if (isMataroa(mcp)) {
         return updateMataroa({
             baseUrl: normaliseBaseUrl(url),
@@ -208,6 +230,9 @@ export async function updateArticle({ url, apiKey, api, remoteId, article }) {
  */
 export async function unpublishArticle({ url, apiKey, api, remoteId }) {
     const mcp = api ?? {};
+    if (isQiita(mcp)) {
+        return unpublishQiita({ baseUrl: normaliseBaseUrl(url), apiKey, api: mcp, remoteId });
+    }
     if (isMataroa(mcp)) {
         return unpublishMataroa({ baseUrl: normaliseBaseUrl(url), apiKey, api: mcp, remoteId });
     }
@@ -251,7 +276,13 @@ const safeParse = (value) => {
  *  so taking an article down is a PATCH with an empty `published_at`.
  * ------------------------------------------------------------------ */
 
-const isMataroa = (api) => api?.auth === "bearer" || api?.protocol === "mataroa";
+/**
+ * Mataroa is matched by protocol, not by `auth: "bearer"` alone — Qiita also uses
+ * a bearer token, and anything else that does would otherwise be sent down the
+ * wrong client. The auth check is kept only for hand-configured applications that
+ * name no protocol at all.
+ */
+const isMataroa = (api) => api?.protocol === "mataroa" || (api?.auth === "bearer" && !api?.protocol);
 
 /** Mataroa paths carry the post slug, which the caller learns after publishing. */
 const mataroaPath = (api, kind, fallback, remoteId) =>
@@ -367,4 +398,159 @@ async function updateMataroa({ baseUrl, apiKey, api, remoteId, post }) {
     };
 }
 
-export { isMataroa, publishMataroa, unpublishMataroa, testMataroa, updateMataroa };
+/* ------------------------------------------------------------------ *
+ *  Qiita
+ * ------------------------------------------------------------------ *
+ *  https://qiita.com/api/v2/docs — Bearer auth and JSON bodies. An item is
+ *  public as soon as it is created; there is no draft state and no
+ *  `published` flag, so taking an article down means deleting the item and an
+ *  edit is a PATCH on the same id. Qiita is also strict about tags: an item has
+ *  one to five of them, each at most 32 characters.
+ * ------------------------------------------------------------------ */
+
+const isQiita = (api) => api?.protocol === "qiita";
+
+/** Paths carry the item id, which the caller learns after the first publish. */
+const qiitaPath = (api, kind, fallback, remoteId) =>
+    String(api?.[kind]?.path ?? fallback).replace(":id", encodeURIComponent(remoteId ?? ""));
+
+/**
+ * Turn a post's tags (and, failing that, its category) into Qiita tag objects.
+ * Qiita refuses an item without a tag, so this never returns an empty list when
+ * the post has anything at all to name it — and it trims to the documented limit.
+ */
+export const qiitaTags = (article, api = {}) => {
+    const max = Number(api.max_tags) || 5;
+    const maxLength = Number(api.max_tag_length) || 32;
+    const raw = Array.isArray(article?.tags)
+        ? article.tags
+        : String(article?.tags ?? "")
+              .split(",")
+              .map((tag) => tag.trim());
+    let names = raw.map((tag) => String(tag).trim()).filter(Boolean);
+    if (!names.length && article?.series) names = [String(article.series).trim()];
+    if (!names.length && article?.title) names = [String(article.title).slice(0, maxLength)];
+    return names.slice(0, max).map((name) => ({ name: name.slice(0, maxLength), versions: [] }));
+};
+
+/** The item body Qiita takes — Markdown, a title, and its required tags. */
+const qiitaItem = (article, api) => {
+    const body = article?.body_markdown || article?.body || article?.description || article?.title || "";
+    return {
+        title: article?.title || "Untitled",
+        body: String(body),
+        tags: qiitaTags(article, api),
+        // A private item is Qiita's own idea of a draft; it is only ever set by
+        // the caller, never inferred from BlogFlow's status.
+        ...(article?.private === true ? { private: true } : {}),
+    };
+};
+
+const qiitaRequest = async ({ url, method, apiKey, body }) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+        const response = await fetch(url, {
+            method,
+            headers: {
+                accept: "application/json",
+                authorization: `Bearer ${apiKey}`,
+                ...(body ? { "content-type": "application/json" } : {}),
+            },
+            body: body ? JSON.stringify(body) : undefined,
+            signal: controller.signal,
+            redirect: "follow",
+        });
+        const text = await response.text();
+        let payload = null;
+        try {
+            payload = text ? JSON.parse(text) : null;
+        } catch {
+            payload = null;
+        }
+        return { ok: response.ok, status: response.status, payload, text };
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
+/** `GET /api/v2/authenticated_user` proves the token and names the account. */
+async function testQiita({ baseUrl, apiKey, api }) {
+    const endpoint = resolve(baseUrl, qiitaPath(api, "verify", "/api/v2/authenticated_user"));
+    try {
+        const result = await qiitaRequest({ url: endpoint, method: api?.verify?.method ?? "GET", apiKey });
+        if (!result.ok) {
+            return { ok: false, status: result.status, message: describe(result.status, result.text?.slice(0, 160)) };
+        }
+        const user = result.payload ?? {};
+        const who = user.id ? `@${user.id}` : user.name || "the account";
+        const items = Number.isFinite(user.items_count) ? ` — ${user.items_count} item(s) published.` : "";
+        return {
+            ok: true,
+            status: result.status,
+            message: `Connected as ${who}${items}`,
+            username: user.id ?? null,
+            name: user.name ?? null,
+            checked_at: new Date().toISOString(),
+            endpoint,
+        };
+    } catch (error) {
+        const reason =
+            error?.name === "AbortError"
+                ? `No answer from ${baseUrl} within ${REQUEST_TIMEOUT_MS / 1000}s`
+                : "The application could not be reached from this server";
+        return { ok: false, status: 0, message: reason, endpoint };
+    }
+}
+
+/** Create the item; it is public immediately, and answers with its id and URL. */
+async function publishQiita({ baseUrl, apiKey, api, article, published = true }) {
+    const endpoint = resolve(baseUrl, qiitaPath(api, "publish", "/api/v2/items"));
+    const item = qiitaItem(article, api);
+    // Qiita has no draft state: an article that must not go live yet is created
+    // private, which is the closest thing it offers.
+    if (!published) item.private = true;
+    const result = await qiitaRequest({ url: endpoint, method: api?.publish?.method ?? "POST", apiKey, body: item });
+    if (!result.ok) throw new Error(describe(result.status, result.text?.slice(0, 160)));
+    const created = result.payload ?? {};
+    return {
+        ...created,
+        remote_id: created.id == null ? "" : String(created.id),
+        remote_url: created.url || "",
+    };
+}
+
+/** Bring a live item in line with an edit — title, body and tags, in place. */
+async function updateQiita({ baseUrl, apiKey, api, remoteId, article }) {
+    const endpoint = resolve(baseUrl, qiitaPath(api, "update", "/api/v2/items/:id", remoteId));
+    const result = await qiitaRequest({
+        url: endpoint,
+        method: api?.update?.method ?? "PATCH",
+        apiKey,
+        body: qiitaItem(article, api),
+    });
+    if (!result.ok) {
+        if (result.status === 404) throw new Error("The item no longer exists on Qiita — remove it here and publish again.");
+        throw new Error(describe(result.status, result.text?.slice(0, 160)));
+    }
+    const updated = result.payload ?? {};
+    return {
+        ...updated,
+        remote_id: updated.id == null ? String(remoteId) : String(updated.id),
+        remote_url: updated.url || "",
+    };
+}
+
+/**
+ * Take an item down. Qiita has no unpublished-but-present state, so this deletes
+ * the item; a 404 means it is already gone, which is the outcome we wanted.
+ */
+async function unpublishQiita({ baseUrl, apiKey, api, remoteId }) {
+    if (!remoteId) return null;
+    const endpoint = resolve(baseUrl, qiitaPath(api, "unpublish", "/api/v2/items/:id", remoteId));
+    const result = await qiitaRequest({ url: endpoint, method: api?.unpublish?.method ?? "DELETE", apiKey });
+    if (!result.ok && result.status !== 404) throw new Error(describe(result.status, result.text?.slice(0, 160)));
+    return result.payload;
+}
+
+export { isMataroa, isQiita, publishMataroa, publishQiita, unpublishMataroa, unpublishQiita, testMataroa, testQiita, updateMataroa, updateQiita };

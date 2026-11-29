@@ -16,6 +16,12 @@
  *            https://mataroa.blog/api/docs/ — `Authorization: Bearer <key>`,
  *            JSON bodies, every endpoint ends in a slash, and a post is
  *            published by setting `published_at`.
+ *
+ *   qiita    Qiita, the Japanese developer community.
+ *            https://qiita.com/api/v2/docs — `Authorization: Bearer <token>`,
+ *            JSON bodies, no trailing slash, and an article ("item")
+ *            that always exists once created: there is no draft flag, so taking
+ *            one down is DELETE /api/v2/items/:id.
  */
 export const FOREM_ACCEPT = "application/vnd.forem.api-v1+json";
 
@@ -31,6 +37,8 @@ const forem = ({ id, name, url, logo, docs = "https://developers.forem.com/api",
     /** Everything the integration needs to talk to the instance. */
     protocol: "forem",
     api: {
+        /** Copied into `api` too, so a stored application identifies itself. */
+        protocol: "forem",
         accept: FOREM_ACCEPT,
         key_header: "api-key",
         /** Authenticated call that proves the key belongs to an account. */
@@ -53,6 +61,7 @@ const mataroa = ({ id, name, url, logo, description }) => ({
     description,
     protocol: "mataroa",
     api: {
+        protocol: "mataroa",
         auth: "bearer",
         /** Authenticated call that proves the key: the author's own post list. */
         verify: { method: "GET", path: "/api/posts/" },
@@ -63,6 +72,36 @@ const mataroa = ({ id, name, url, logo, description }) => ({
         verify_list: "post_list",
         /** The field that makes a post public. */
         published_field: "published_at",
+    },
+});
+
+/**
+ * Qiita: access tokens come from https://qiita.com/settings/applications and are
+ * sent as a Bearer token. An item is created with POST /api/v2/items and is public
+ * the moment it exists, so an update is a PATCH and a takedown is a DELETE — the
+ * item lives at /items/<id> on the user's own profile.
+ */
+const qiita = ({ id, name, url, logo, description }) => ({
+    id,
+    name,
+    url,
+    logo: logo ?? null,
+    docs: "https://qiita.com/api/v2/docs",
+    description,
+    protocol: "qiita",
+    api: {
+        /** Qiita is also a bearer protocol, so the protocol must travel with it. */
+        protocol: "qiita",
+        auth: "bearer",
+        /** Authenticated call that proves the token: the account behind it. */
+        verify: { method: "GET", path: "/api/v2/authenticated_user" },
+        publish: { method: "POST", path: "/api/v2/items" },
+        update: { method: "PATCH", path: "/api/v2/items/:id" },
+        unpublish: { method: "DELETE", path: "/api/v2/items/:id" },
+        /** Qiita's rule, not ours: at least one tag, at most five, ≤ 32 chars. */
+        min_tags: 1,
+        max_tags: 5,
+        max_tag_length: 32,
     },
 });
 
@@ -88,6 +127,14 @@ export const APPLICATION_LIBRARY = [
         logo: "https://avatars.githubusercontent.com/u/103937340?s=280&v=4",
         description:
             "A minimal personal blog. The API key is in your blog's settings; it publishes with a Bearer token, and each post gets its own URL on <username>.mataroa.blog.",
+    }),
+    qiita({
+        id: "qiita",
+        name: "Qiita",
+        url: "https://qiita.com",
+        logo: "https://avatars.githubusercontent.com/u/1674978?s=280&v=4",
+        description:
+            "The Japanese developer community. Create a token at Settings → Applications with the write_qiita scope; every item needs at least one tag, so a post without tags is filed under its category.",
     }),
 ];
 

@@ -306,7 +306,7 @@ export const LinkedApplications = () => {
                             Nothing linked yet
                         </Typography>
                         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                            Pick an application from the library — dev.to, Forem or Mataroa — and paste its API key.
+                            Pick an application from the library — dev.to, Forem, Mataroa or Qiita — and paste its API key.
                         </Typography>
                         <Button variant="contained" sx={{ mt: 2 }} startIcon={<AddIcon />} onClick={() => setPickerOpen(true)}>
                             Browse the library
@@ -416,6 +416,11 @@ export const LinkedApplications = () => {
                                         <Link href={item.docs} target="_blank" rel="noreferrer noopener" variant="caption" underline="hover">
                                             API reference <OpenInNewIcon sx={{ fontSize: 12, ml: 0.25 }} />
                                         </Link>
+                                        {item.api.min_tags ? (
+                                            <Typography variant="caption" color="text.secondary">
+                                                {item.api.min_tags}–{item.api.max_tags} tags per post
+                                            </Typography>
+                                        ) : null}
                                         <Typography variant="caption" color="text.secondary">
                                             {item.api.auth === "bearer" ? (
                                                 <>

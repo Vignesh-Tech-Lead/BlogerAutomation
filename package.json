@@ -16,11 +16,12 @@
     "smoke": "bash scripts/smoke-test.sh",
     "fake:forem": "node scripts/fake-forem.mjs",
     "fake:mataroa": "node scripts/fake-mataroa.mjs",
+    "fake:qiita": "node scripts/fake-qiita.mjs",
     "dev:api": "npm --workspace server run dev",
     "db:migrate": "node scripts/migrate.mjs",
     "vercel:build": "npm --workspace web run build",
     "db:reset": "node scripts/reset-db.mjs",
-    "check": "node --check server/src/app.js && node --check server/src/routes-api.js && node --check server/src/routes-auth.js && node --check server/src/images.js && node --check server/src/publishing.js && node --check server/src/forem.js",
+    "check": "node --check server/src/app.js && node --check server/src/routes-api.js && node --check server/src/routes-auth.js && node --check server/src/images.js && node --check server/src/publishing.js && node --check server/src/forem.js && node --check server/src/library.js",
     "auth:stub": "node scripts/mock-auth.mjs"
   },
   "devDependencies": {

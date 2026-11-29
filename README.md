@@ -61,8 +61,8 @@ global 30-day timer:
 | **Dashboard** | Greeting hero with recycle-pipeline summary, four colourful KPI cards, publishing-vs-recycling area chart (Recharts), library-mix donut, recycle countdown list, automation activity feed, recent posts table, workspace configuration snapshot. |
 | **Blogs** | Card grid of every post (published / scheduled / draft / recycled), featured post, filter tabs, debounced search, cover gradients, recycle countdowns. |
 | **My Blogs** | Personal library with per-status counts, inline actions (publish, recycle now, restore, edit, details, delete), detail drawer with full metadata and an edit modal. |
-| **Library** | **Add from library** opens a picker with every application in the catalogue — logo, name, one-line description and protocol — instead of jumping straight to dev.to. Choosing one opens its key form (with a *Choose another* link back); an entry that is already linked is marked. Logos come from each application's own CDN, with a letter tile as the fallback if an image cannot load. |
-| **Linked Application** | Each application is configured by hand with three fields — **name**, **URL** and **API key** (stored hashed, shown only as a masked hint). No provider catalogue or suggestions. Per-application auto-publish toggle, edit, “send test post”, remove. |
+| **Library** | **Add from library** opens a picker with every application in the catalogue — dev.to / Forem, Mataroa and Qiita — with its logo, name, one-line description and protocol, instead of jumping straight to dev.to. Choosing one opens its key form (with a *Choose another* link back); an entry that is already linked is marked. Logos come from each application's own CDN, with a letter tile as the fallback if an image cannot load. |
+| **Linked Application** | Added from the library by its API key alone, or configured by hand with **name**, **URL** and **API key** (encrypted, shown only as a masked hint). Per-application icon actions: pause/resume auto-publish, test, edit, remove (with confirmation). |
 | **Settings → Account** | Editable display name, member-since / last sign-in, a pointer to Supabase for password resets, and an invite form listing pending invites. |
 | **Settings → API recycle period** | Day slider + presets + numeric input, auto-recycle switch, grace period, **live schedule preview table** (removal date + days left for each live post), and instant re-stamping of live posts on save. |
 | **Editing** | **Every post opens in the editor**, whatever its state: a draft, one Claude wrote over MCP, a scheduled one, a recycled one (editing it brings it back to drafts) and a post that is already live. The title in either list is a link into `/blogs/:id/edit`, so review is one click from wherever you are. Saving a post that is live on an application **updates that article too** (Forem `PUT /api/articles/:id`, Mataroa `PATCH /api/posts/<slug>/`), so what you review is what readers get; the composer names the applications it updated, or which one refused and why. |
@@ -128,16 +128,18 @@ with two test accounts (`smoke@blogflow.test` / `Strong#Pass2026`); point
 npm run dev:server   # API only (node --watch)
 npm run dev:web      # frontend only
 npm run build        # production build of the SPA
-npm run smoke        # 137-check API suite (needs a running API + Supabase auth)
+npm run smoke        # 161-check API suite (needs a running API + Supabase auth)
 npm run fake:forem   # stand-in Forem on :4321 — FOREM_TEST_URL for the smoke test
 npm run fake:mataroa # stand-in Mataroa on :4322 — MATAROA_TEST_URL for the smoke test
+npm run fake:qiita   # stand-in Qiita on :4323 — QIITA_TEST_URL for the smoke test
 ```
 
-With those two stand-ins running, the suite also proves that dev.to and Mataroa actually
-accept a publish and take it back down:
+With those stand-ins running, the suite also proves that dev.to, Mataroa and Qiita actually
+accept a publish, take an edit, and take the article back down:
 
 ```bash
-FOREM_TEST_URL=http://127.0.0.1:4321 MATAROA_TEST_URL=http://127.0.0.1:4322 npm run smoke
+FOREM_TEST_URL=http://127.0.0.1:4321 MATAROA_TEST_URL=http://127.0.0.1:4322 \
+QIITA_TEST_URL=http://127.0.0.1:4323 npm run smoke
 ```
 
 ### Deploy to Vercel
@@ -211,7 +213,7 @@ GET  /images/status                                          (storage or inline,
 POST /images                                                 (raw body: an image file; x-file-name seeds the alt text)
 POST /images/base64                                          (same, as {data_url})
 POST /images/link                                            (validate {url} without storing anything)
-GET  /library                                              (application catalogue: Forem, Mataroa)
+GET  /library                                              (application catalogue: Forem, Mataroa, Qiita)
 GET/POST /linked-apps · PATCH/DELETE /linked-apps/:id
 POST /linked-apps/test                                     (prove a key before saving)
 POST /linked-apps/from-library                             (add by API key alone)
@@ -249,6 +251,7 @@ edit, remove — and **remove** asks for confirmation first, since unlinking can
 | --- | --- | --- | --- | --- | --- |
 | `forem` | dev.to, self-hosted Forem | `api-key: <key>`, `accept: application/vnd.forem.api-v1+json` | `GET /api/users/me` | `POST /api/articles` | `PUT /api/articles/:id` with `published: false` |
 | `mataroa` | Mataroa | `Authorization: Bearer <key>` | `GET /api/posts/` (reads `post_list`) | `POST /api/posts/` | `PATCH /api/posts/<slug>/` with `published_at: ""` |
+| `qiita` | Qiita | `Authorization: Bearer <token>` | `GET /api/v2/authenticated_user` | `POST /api/v2/items` | `DELETE /api/v2/items/:id` |
 
 Forem follows <https://developers.forem.com/api>; Mataroa follows
 <https://mataroa.blog/api/docs/> and differs in three ways worth knowing: **every path
@@ -257,6 +260,21 @@ straight into the body), and a created post is identified by its **slug**, which
 as the post's remote id. A post is public only when `published_at` is set, so unpublishing
 is the same `PATCH` with an empty `published_at` — which is also how a recycle removes it.
 Blog URLs look like `https://<username>.mataroa.blog/blog/<slug>/`.
+
+Qiita follows <https://qiita.com/api/v2/docs>: a Bearer access token (create one at
+Settings → Applications with the `write_qiita` scope), no `article` wrapper, and an article
+called an **item**. The differences that matter are that an item has **no draft state** — it
+is public the moment it is created, so an edit is `PATCH` on the same id and taking it down
+deletes it (`DELETE`, idempotent for our purposes because a 404 counts as already gone) — and
+that **tags are required**: one to five of them, each at most 32 characters. A post whose
+tags are empty is filed under its category, and failing that under its title, so a Qiita
+publish is never rejected for a missing tag. Items are served from
+`https://qiita.com/<user>/items/<id>`.
+
+Two details worth knowing when adding protocols: `api` carries its own `protocol` field
+(Qiita and Mataroa are both Bearer, so the auth scheme alone cannot tell them apart), and a
+hand-configured application is routed by URL — `qiita.com` means Qiita, anything else is
+assumed to be a Forem instance.
 
 ### Reviewing what Claude wrote, and images
 

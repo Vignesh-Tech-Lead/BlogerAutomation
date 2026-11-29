@@ -663,6 +663,19 @@ const appForUser = async (userId, id) => {
     return rows[0];
 };
 
+/**
+ * Which protocol a hand-configured application speaks, when it names none.
+ *
+ * The library is the normal way in, but "configure manually" has to keep working:
+ * a URL on qiita.com is a Qiita application (its key is a Bearer token), anything
+ * else is assumed to be a Forem instance — the historical default.
+ */
+const apiForKeyedUrl = (parsedUrl) => {
+    const host = parsedUrl?.hostname ?? "";
+    if (host === "qiita.com" || host.endsWith(".qiita.com")) return libraryEntry("qiita").api;
+    return { protocol: "forem", accept: FOREM_ACCEPT, key_header: "api-key" };
+};
+
 /** Validate a bare API key against an application before anything is saved. */
 const proveKey = async ({ url, apiKey, api }) => {
     if (!apiKey) throw httpError(400, "Enter the API key for this application.");
@@ -702,7 +715,7 @@ api.post(
         if (!["http:", "https:"].includes(url.protocol)) throw httpError(400, "The URL must start with http:// or https://.");
 
         const entry = libraryEntry(req.body?.library_id);
-        const api = entry?.api ?? req.body?.api ?? { accept: FOREM_ACCEPT, key_header: "api-key" };
+        const api = entry?.api ?? req.body?.api ?? apiForKeyedUrl(url);
         const checked = await proveKey({ url: normaliseBaseUrl(url.toString()), apiKey, api });
 
         const id = newId("app");
@@ -788,7 +801,7 @@ api.post(
                 throw httpError(400, `Enter a valid URL, for example ${entry?.url ?? "https://dev.to"}.`);
             }
         }
-        const api = entry?.api ?? req.body?.api ?? { accept: FOREM_ACCEPT, key_header: "api-key" };
+        const api = entry?.api ?? req.body?.api ?? apiForKeyedUrl(url ? new URL(url) : null);
         const result = await testApplication({ url, apiKey, api });
         // A failed test is a normal answer here, not an error: the form shows it.
         res.json({ ok: result.ok, test: result });

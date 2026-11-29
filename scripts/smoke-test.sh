@@ -91,6 +91,7 @@ echo "== 7d. Images: upload, link, limits"
 # Nothing may already be here when the suite asserts about "the" one post.
 if [ -n "${FOREM_TEST_URL:-}" ]; then curl -s -X DELETE -H 'api-key: forem-valid-key-123' $FOREM_TEST_URL/api/articles > /dev/null; fi
 if [ -n "${MATAROA_TEST_URL:-}" ]; then curl -s -X DELETE -H 'authorization: Bearer mataroa-valid-key-123' $MATAROA_TEST_URL/api/posts/ > /dev/null; fi
+if [ -n "${QIITA_TEST_URL:-}" ]; then curl -s -X DELETE -H 'authorization: Bearer qiita-valid-token-123' $QIITA_TEST_URL/api/v2/items > /dev/null; fi
 IMGSTAT=$(curl -s -b /tmp/u.txt $B/images/status)
 check "the image endpoint says where files go" 1 "$(echo "$IMGSTAT" | jget '["supabase","inline"].includes(j.storage)?1:0')"
 # A 1x1 PNG, base64 — real bytes, so the magic-number check is exercised.
@@ -267,6 +268,13 @@ check "Mataroa authenticates with a bearer token" "bearer" "$(echo "$LIB" | jget
 check "Mataroa points at its API docs" "https://mataroa.blog/api/docs/" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="mataroa").docs')"
 check "every library entry names its logo" "$(echo "$LIB" | jget 'j.applications.length')" "$(echo "$LIB" | jget 'j.applications.filter(a=>typeof a.logo==="string"&&a.logo.startsWith("https://")).length')"
 check "the picker has a logo, name and description for each entry" 1 "$(echo "$LIB" | jget 'j.applications.every(a=>a.name&&a.description&&a.logo)?1:0')"
+check "library lists Qiita" 1 "$(echo "$LIB" | grep -c '"id":"qiita"')"
+check "Qiita is its own protocol" "qiita" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="qiita").protocol')"
+check "Qiita authenticates with a bearer token" "bearer" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="qiita").api.auth')"
+check "Qiita points at its API docs" "https://qiita.com/api/v2/docs" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="qiita").docs')"
+check "Qiita verifies with authenticated_user" "/api/v2/authenticated_user" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="qiita").api.verify.path')"
+check "Qiita takes an article down with a delete" "DELETE" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="qiita").api.unpublish.method')"
+check "Qiita needs at least one tag" 1 "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="qiita").api.min_tags')"
 
 # A key is proven against the application before it is stored. FOREM_TEST_URL points
 # at a local stand-in for the instance (scripts/fake-forem.mjs); without it the
@@ -351,6 +359,39 @@ if [ -n "$MATAROA" ]; then
   curl -s -o /dev/null -b /tmp/u.txt -X DELETE $B/posts/$MAID
 else
   check "Mataroa key test refuses a bad key" false "$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d '{"library_id":"mataroa","url":"http://127.0.0.1:9","api_key":"mataroa-valid-key-123"}' | jget 'String(j.ok)')"
+fi
+
+# ---- Qiita: a third protocol (Bearer auth, no draft state, tags required) -----
+QIITA=${QIITA_TEST_URL:-}
+if [ -n "$QIITA" ]; then
+  curl -s -X DELETE -H 'authorization: Bearer qiita-valid-token-123' $QIITA/api/v2/items > /dev/null
+  # The body is built by printf so the URL can be interpolated without escaping.
+  qiita_body() { printf '{"library_id":"qiita","url":"%s","api_key":"%s"}' "$QIITA" "$1"; }
+  QTEST=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d "$(qiita_body qiita-valid-token-123)")
+  check "Qiita accepts a bearer token" true "$(echo "$QTEST" | jget 'String(j.ok)')"
+  check "the Qiita test names the account" 1 "$(echo "$QTEST" | grep -c '@smoke_qiita')"
+  check "a wrong Qiita token is refused" false "$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d "$(qiita_body nope)" | jget 'String(j.ok)')"
+  check "a refused Qiita token is not stored" 400 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X POST $B/linked-apps/from-library -H "$J" -d "$(qiita_body nope)")"
+  QI=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/from-library -H "$J" -d "$(qiita_body qiita-valid-token-123)" | jget 'j.app.id')
+  QNEW=$(curl -s -b /tmp/u.txt -X POST $B/posts -H "$J" -d '{"title":"Qiita article","content":"Body for Qiita.","category":"Automation","tags":["automation","testing"]}')
+  QID=$(echo "$QNEW" | jget 'j.post.id')
+  QMAP=$(curl -s -b /tmp/u.txt -X POST $B/posts/$QID/publish/$QI)
+  check "Qiita accepts a publish" true "$(echo "$QMAP" | jget 'String(j.result.ok)')"
+  check "the Qiita item is live with its own url" 1 "$(echo "$QMAP" | grep -c '/items/')"
+  check "the item exists on Qiita" 1 "$(curl -s -H 'authorization: Bearer qiita-valid-token-123' $QIITA/api/v2/authenticated_user/items | grep -c 'Qiita article')"
+  check "the item carries the post's tags" 2 "$(curl -s -H 'authorization: Bearer qiita-valid-token-123' $QIITA/api/v2/authenticated_user/items | jget 'j[0].tags.length')"
+  check "the post records the Qiita url" 1 "$(curl -s -b /tmp/u.txt $B/posts/$QID | grep -c '/items/')"
+  # An edit reaches Qiita through PATCH on the item id, not a second publish.
+  QEDIT=$(curl -s -b /tmp/u.txt -X PUT $B/posts/$QID -H "$J" -d '{"title":"Qiita article","content":"Body for Qiita, reviewed.","category":"Automation","tags":["automation","testing"]}')
+  check "editing a live Qiita post updates it" 1 "$(echo "$QEDIT" | jget 'j.live_update?.updated?.length>0?1:0')"
+  check "Qiita serves the reviewed body" 1 "$(curl -s -H 'authorization: Bearer qiita-valid-token-123' $QIITA/api/v2/authenticated_user/items | grep -c 'Body for Qiita, reviewed')"
+  check "the edit did not duplicate the Qiita item" 1 "$(curl -s -H 'authorization: Bearer qiita-valid-token-123' $QIITA/api/v2/authenticated_user/items | jget 'j.filter(i=>i.title==="Qiita article").length')"
+  curl -s -b /tmp/u.txt -X DELETE $B/posts/$QID/publish/$QI > /dev/null
+  check "Qiita takes the item down (deleted, no draft state)" 0 "$(curl -s -H 'authorization: Bearer qiita-valid-token-123' $QIITA/api/v2/authenticated_user/items | jget 'j.filter(i=>i.title==="Qiita article").length')"
+  curl -s -b /tmp/u.txt -X DELETE $B/linked-apps/$QI > /dev/null
+  curl -s -o /dev/null -b /tmp/u.txt -X DELETE $B/posts/$QID
+else
+  check "Qiita key test refuses a bad token" false "$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d '{"library_id":"qiita","url":"http://127.0.0.1:9","api_key":"qiita-valid-token-123"}' | jget 'String(j.ok)')"
 fi
 
 if [ -z "$FAKE" ]; then
