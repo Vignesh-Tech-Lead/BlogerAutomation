@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import {
     AlertCircle,
     ArrowRight,
+    CheckCircle,
     ClockRewind,
     Eye,
     EyeOff,
@@ -20,6 +21,7 @@ import { Label } from "@/components/base/input/label";
 import { BrandLockup } from "@/components/app/Brand";
 import { useAuth } from "@/lib/auth";
 import { ApiError, api } from "@/lib/api";
+import { requestPasswordReset } from "@/lib/supabase";
 import { cx } from "@/utils/cx";
 
 /* Static marketing copy for the brand panel. */
@@ -50,7 +52,9 @@ export const LoginPage = () => {
     const [password, setPassword] = useState("");
     const [showPassword, setShowPassword] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [notice, setNotice] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
+    const [sendingReset, setSendingReset] = useState(false);
     const [configured, setConfigured] = useState(true);
 
     // Surfaces a setup problem (missing Supabase keys) before anyone types.
@@ -68,9 +72,28 @@ export const LoginPage = () => {
 
     const canSubmit = !submitting && email.length > 3 && password.length > 0;
 
+    const handleForgotPassword = async () => {
+        setError(null);
+        setNotice(null);
+        if (email.trim().length < 4) {
+            setError("Enter your email address first, then choose “Forgot password?”.");
+            return;
+        }
+        setSendingReset(true);
+        try {
+            await requestPasswordReset(email.trim());
+            setNotice("Check your inbox — Supabase sent a link to reset your password.");
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "We could not send the reset email.");
+        } finally {
+            setSendingReset(false);
+        }
+    };
+
     const handleSubmit = async (event: React.FormEvent) => {
         event.preventDefault();
         setError(null);
+        setNotice(null);
         setSubmitting(true);
         try {
             await login(email.trim(), password);
@@ -211,9 +234,7 @@ export const LoginPage = () => {
                                 <Label htmlFor="password">Password</Label>
                                 <button
                                         type="button"
-                                        onClick={() =>
-                                            setError("Ask your workspace admin to reset your password.")
-                                        }
+                                        onClick={handleForgotPassword}
                                         className="text-sm font-semibold text-brand-secondary hover:text-brand-secondary_hover"
                                 >
                                     Forgot password?
@@ -241,6 +262,16 @@ export const LoginPage = () => {
                                 </button>
                             </div>
                         </div>
+
+                        {notice ? (
+                            <div
+                                role="status"
+                                className="flex items-start gap-2 rounded-xl border border-success-200 bg-success-50 p-3 text-sm text-success-700"
+                            >
+                                <CheckCircle className="mt-0.5 size-4 shrink-0" />
+                                <span>{notice}</span>
+                            </div>
+                        ) : null}
 
                         {error ? (
                             <div

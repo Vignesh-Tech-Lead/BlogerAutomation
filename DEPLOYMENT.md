@@ -67,8 +67,8 @@ in the UI is something a real signed-in person created.
    | `SUPABASE_DB_HOST` | `aws-1-<region>.pooler.supabase.com` |
    | `DATABASE_URL` | *(alternative)* a complete pooler URI |
    | `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
-   | `SUPABASE_ANON_KEY` | Project Settings → API, **anon** key |
-   | `SUPABASE_SERVICE_ROLE_KEY` | Project Settings → API, **service_role**, sensitive |
+   | `SUPABASE_PUBLISHABLE_KEY` | API Keys, **publishable** (`sb_publishable_…`) |
+   | `SUPABASE_SECRET_KEY` | API Keys, **secret** (`sb_secret_…`), sensitive |
    | `APP_URL` | `https://blogflow-automation.vercel.app` |
    | `CRON_SECRET` | any random string, recommended |
 
@@ -89,7 +89,7 @@ result to a workspace profile row (`users.supabase_user_id`).
 
 **Invite someone:**
 
-1. Settings → Account → *Send invite* (needs `SUPABASE_SERVICE_ROLE_KEY`), or
+1. Settings → Account → *Send invite* (needs `SUPABASE_SECRET_KEY`), or
    Supabase Dashboard → Authentication → Users → *Invite user*.
 2. They receive the Supabase email, set a password, and sign in at `/login`.
 3. Their workspace (recycle settings, activity) is created on first sign-in.
@@ -106,9 +106,16 @@ Required environment for auth:
 | Variable | Where to get it | Used for |
 | --- | --- | --- |
 | `SUPABASE_URL` | Project Settings → API | all auth calls |
-| `SUPABASE_ANON_KEY` | Project Settings → API (public) | email + password sign-in |
-| `SUPABASE_SERVICE_ROLE_KEY` | Project Settings → API (secret) | sending invites |
-| `APP_URL` | your deployment URL | invite email redirect |
+| `SUPABASE_PUBLISHABLE_KEY` | Project Settings → API Keys (public, `sb_publishable_…`) | email + password sign-in, and the browser's reset email |
+| `SUPABASE_SECRET_KEY` | Project Settings → API Keys (secret, `sb_secret_…`) | sending invites |
+| `APP_URL` | your deployment URL | invite / reset email redirect |
+
+Each value has aliases, so a config written for Next.js works unchanged:
+`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`,
+`NEXT_PUBLIC_SUPABASE_ANON_KEY` and the legacy `SUPABASE_ANON_KEY` /
+`SUPABASE_SERVICE_ROLE_KEY` are all accepted. Old JWT keys and the new opaque
+keys both work — the only difference is transport: an opaque key travels on the
+`apikey` header only, never as `Authorization: Bearer`.
 
 Without the first two, `/login` shows "Sign-in is not available yet" and the API
 answers `503` with the missing keys named — it never falls back to a local

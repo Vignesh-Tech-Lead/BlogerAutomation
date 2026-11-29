@@ -79,9 +79,9 @@ npm run dev          # API on :4000 + Vite on :5173
 
 Open <http://localhost:5173>.
 
-Set `SUPABASE_URL` and `SUPABASE_ANON_KEY` first, then sign in at `/login` with an
+Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` first, then sign in at `/login` with an
 account you invited from Supabase. Invite the rest of the team from
-**Settings → Account** (that also needs `SUPABASE_SERVICE_ROLE_KEY`).
+**Settings → Account** (that also needs `SUPABASE_SECRET_KEY`).
 
 Working offline? `npm run auth:stub` starts a local Supabase-Auth-compatible stub
 with two test accounts (`smoke@blogflow.test` / `Strong#Pass2026`); point
@@ -101,7 +101,7 @@ npm run smoke        # 32-check API suite (needs a running API + Supabase auth)
 See [DEPLOYMENT.md](./DEPLOYMENT.md). In short: import the repo, set the
 Supabase database settings (`SUPABASE_DB_USER` / `SUPABASE_DB_PASSWORD` /
 `SUPABASE_DB_HOST`, or one `DATABASE_URL`), the Supabase Auth keys
-(`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`), optionally
+(`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`), optionally
 `CRON_SECRET`, and deploy.
 `vercel.json` routes `/api/(.*)` to the Express app in `api/index.js`, serves
 `web/dist`, and registers the hourly recycle cron.
@@ -116,8 +116,8 @@ Supabase database settings (`SUPABASE_DB_USER` / `SUPABASE_DB_PASSWORD` /
 | `SUPABASE_DB_HOST` | `aws-1-ap-south-1.pooler.supabase.com` | Pooler host |
 | `SUPABASE_DB_PORT` | `6543` | Transaction pooler port |
 | `SUPABASE_URL` | – | `https://<ref>.supabase.co` — used for all auth calls |
-| `SUPABASE_ANON_KEY` | – | Public key used for email + password sign-in |
-| `SUPABASE_SERVICE_ROLE_KEY` | – | Secret; lets the API send invites |
+| `SUPABASE_PUBLISHABLE_KEY` | – | Public `sb_publishable_…` key — sign-in + browser reset |
+| `SUPABASE_SECRET_KEY` | – | Secret `sb_secret_…` — lets the API send invites |
 | `APP_URL` | request origin | Base URL for invite redirects |
 | `PORT` | `4000` | API port for local dev |
 | `CRON_SECRET` | – | Protects `/api/cron/recycle` |

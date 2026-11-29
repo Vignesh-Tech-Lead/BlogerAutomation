@@ -7,14 +7,15 @@
  *
  *   /auth/v1/token?grant_type=password   email + password → user
  *   /auth/v1/invite                      create a pending user, "send" the invite
+ *   /auth/v1/recover                     email a password-reset link
  *   /auth/v1/logout                      revoke
  *   /auth/v1/health                      probe
  *
  * Usage:
  *   node scripts/mock-auth.mjs                 # listens on :54321
  *   # then start the API with:
- *   SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=local-anon \
- *   SUPABASE_SERVICE_ROLE_KEY=local-service node server/src/index.js
+ *   SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_PUBLISHABLE_KEY=local-anon \
+ *   SUPABASE_SECRET_KEY=local-service node server/src/index.js
  *
  * Seeded accounts: smoke@blogflow.test / Strong#Pass2026 (and anyone you invite,
  * whose password becomes the literal string "invited-password").
@@ -80,7 +81,24 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
     const path = url.pathname;
 
+    // The stub is a dev tool: allow the browser (Vite on :5173) to call it.
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Headers", "apikey, content-type, authorization");
+    res.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS");
+    if (req.method === "OPTIONS") {
+        res.writeHead(204);
+        res.end();
+        return;
+    }
+
     if (!req.headers.apikey) return json(res, 401, { message: "No API key found in request" });
+
+    // Mirror the real gateway: an opaque key is not a JWT and cannot travel as
+    // Authorization: Bearer (only a user's JWT may).
+    const auth = req.headers.authorization || "";
+    if (auth.startsWith("Bearer ") && /^sb_(publishable|secret)_/.test(auth.slice(7))) {
+        return json(res, 401, { message: "invalid JWT: an opaque API key must be sent on the apikey header only" });
+    }
 
     if (path === "/auth/v1/health") return json(res, 200, { name: "mock-gotrue", version: "0.0.1" });
 
@@ -94,7 +112,8 @@ const server = createServer(async (req, res) => {
     }
 
     if (path === "/auth/v1/invite" && req.method === "POST") {
-        if (req.headers.authorization !== "Bearer local-service") {
+        // Privileged: the key on `apikey` must be the secret one.
+        if (!String(req.headers.apikey).includes("secret") && req.headers.apikey !== "local-service") {
             return json(res, 401, { message: "This endpoint requires a service role key" });
         }
         const body = await readBody(req);
@@ -105,6 +124,15 @@ const server = createServer(async (req, res) => {
         invites.push({ email, id: user.id });
         console.log(`[mock-auth] invite email would be sent to ${email}`);
         return json(res, 200, publicUser(user));
+    }
+
+    if (path === "/auth/v1/recover" && req.method === "POST") {
+        const body = await readBody(req);
+        const email = String(body.email || "").toLowerCase();
+        if (!email.includes("@")) return json(res, 422, { message: "Unable to validate email address: invalid format" });
+        // GoTrue answers 200 even for unknown addresses on purpose.
+        console.log(`[mock-auth] reset link would be emailed to ${email}`);
+        return json(res, 200, {});
     }
 
     if (path === "/auth/v1/logout" && req.method === "POST") return json(res, 204, {});
