@@ -28,7 +28,6 @@
             "destination": "/api/index.js"
         },
         {
-            "comment": "SPA fallback: the router owns every other path, so a refresh on /app/blogs/123 must serve the shell instead of Vercel's 404.",
             "source": "/((?!api/|.well-known/|assets/|favicon|robots.txt).*)",
             "destination": "/index.html"
         }
