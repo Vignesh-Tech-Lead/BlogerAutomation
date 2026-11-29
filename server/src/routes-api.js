@@ -4,10 +4,21 @@ import { createApiSecret, encryptCredential, newId, randomToken, sha256 } from "
 import { APPLICATION_LIBRARY, FOREM_ACCEPT, libraryEntry } from "./library.js";
 import { appApiForKey, normaliseBaseUrl, testApplication, unpublishArticle } from "./forem.js";
 import {
+    IMAGE_BUCKET,
+    isImageReference,
+    MAX_INLINE_BYTES,
+    MAX_UPLOAD_BYTES,
+    decodeDataUrl,
+    storageConfigured,
+    storeImage,
+} from "./images.js";
+import {
+    liveCopies,
     publishPostToApplications,
     publishScheduledPost,
     publishStatus,
     pushToApplication,
+    refreshLiveCopies,
     refreshSyncPlatforms,
     runScheduledPublishes,
     unpublishFromTargets,
@@ -219,10 +230,30 @@ api.get(
     }),
 );
 
+/**
+ * The cover is either one of the workspace tints (`violet`, `slate`, …) or an
+ * image URL, so a post can lead with a picture instead of a neutral swatch. No
+ * third possibility is stored, because the list views render whichever it is.
+ */
+const coverValue = (value, fallback) => {
+    const cover = String(value ?? fallback ?? "violet").trim() || "violet";
+    // Anything with a scheme is meant to be an image (http(s) or an uploaded data
+    // URL) and has to survive the same check a body image does; anything else is
+    // one of the tints, which are short names.
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(cover)) return cover.slice(0, 40);
+    if (!isImageReference(cover)) throw httpError(400, "A cover image has to be an http(s) address or an uploaded image.");
+    return cover;
+};
+
 function postPayload(body, current = {}) {
     const title = String(body.title ?? current.title ?? "").trim();
     if (title.length < 3) throw httpError(400, "Give your post a title of at least 3 characters.");
     const content = String(body.content ?? current.content ?? "");
+    // An inline image lives in the body, so the body is bigger than the 2 MB JSON
+    // limit only when someone is pasting something enormous — say so clearly.
+    if (content.length > 6 * 1024 * 1024) {
+        throw httpError(413, "That post is too large to save — images are best uploaded (which stores them and keeps the body small).");
+    }
     return {
         title,
         slug: slugify(body.slug || title),
@@ -230,7 +261,7 @@ function postPayload(body, current = {}) {
         content,
         category: String(body.category ?? current.category ?? "General"),
         tags: parseTags(body.tags ?? current.tags).join(","),
-        cover: String(body.cover ?? current.cover ?? "violet"),
+        cover: coverValue(body.cover, current.cover),
         word_count: content.split(/\s+/).filter(Boolean).length,
     };
 }
@@ -253,6 +284,19 @@ api.post(
     }),
 );
 
+/**
+ * Edit a post — any post.
+ *
+ * Nothing about a post makes it uneditable: a draft written by Claude over MCP, a
+ * scheduled one, and a post that is already live all open in the same composer.
+ * Two things follow from that, and both are why this route is not a plain UPDATE:
+ *
+ *   - a recycled post comes back to drafts (otherwise it would be edited and left
+ *     invisible), and
+ *   - a copy that is live on an application is updated there too, so the review
+ *     actually reaches dev.to / Mataroa instead of only changing BlogFlow. A
+ *     failure is reported per application and never undoes the save.
+ */
 api.put(
     "/posts/:id",
     asyncRoute(async (req, res) => {
@@ -264,11 +308,34 @@ api.put(
                 category = ${data.category}, tags = ${data.tags}, cover = ${data.cover}, word_count = ${data.word_count},
                 updated_at = ${nowIso()}
             WHERE id = ${current.id} AND user_id = ${userId}`;
-        // A recycled post stays recycled until it is restored; an edit is not a publish.
         if (current.status === "recycled") {
             await sql`UPDATE posts SET status = 'draft', recycled_at = NULL WHERE id = ${current.id} AND user_id = ${userId}`;
         }
-        res.json({ post: serializePost(await getPostOrThrow(userId, current.id)) });
+
+        const edited = await getPostOrThrow(userId, current.id);
+        // Only reach out when something the application renders has changed; a
+        // rename of the summary alone is not worth a round trip.
+        const bodyChanged =
+            data.title !== current.title ||
+            data.content !== current.content ||
+            data.excerpt !== current.excerpt ||
+            data.category !== current.category ||
+            data.tags !== current.tags;
+        let update = null;
+        if (bodyChanged && (await liveCopies(userId, current.id)).length) {
+            update = await refreshLiveCopies({ userId, post: edited });
+            await refreshSyncPlatforms(userId, current.id);
+            await logActivity(
+                userId,
+                update.failed.length ? "attention" : "draft",
+                update.failed.length
+                    ? `Edited “${data.title}”, but ${update.failed.map((row) => row.app).join(", ")} could not be updated.`
+                    : `Edited “${data.title}” — the live copy on ${update.updated.join(", ")} was updated.`,
+                current.id,
+            );
+        }
+
+        res.json({ post: serializePost(await getPostOrThrow(userId, current.id)), live_update: update });
     }),
 );
 
@@ -306,6 +373,101 @@ api.post(
         res.status(failed.length && !accepted.length ? 502 : 200).json({
             post: serializePost(await getPostOrThrow(userId, post.id)),
             publish: { results: report.results, synced: report.synced, failed: report.failed },
+        });
+    }),
+);
+
+/* ------------------------------------------------------------------ *
+ *  Images
+ * ------------------------------------------------------------------ *
+ *  An image in a body is Markdown, so the composer only needs somewhere to put
+ *  the file: this route stores it (Supabase Storage when configured, inlined
+ *  otherwise) and answers with the URL to insert. It is its own route rather than
+ *  part of the post payload because a file has to be sent whole, before the post
+ *  it belongs to exists — a composer uploads while you type.
+ * ------------------------------------------------------------------ */
+
+/** What this deployment can do, so the composer can explain itself. */
+api.get(
+    "/images/status",
+    asyncRoute(async (_req, res) => {
+        res.json({
+            storage: storageConfigured() ? "supabase" : "inline",
+            bucket: IMAGE_BUCKET,
+            max_upload_bytes: MAX_UPLOAD_BYTES,
+            max_inline_bytes: MAX_INLINE_BYTES,
+            types: ["image/png", "image/jpeg", "image/gif", "image/webp"],
+            note: storageConfigured()
+                ? "Uploads go to Supabase Storage and the post points at the public URL."
+                : "No Supabase Storage is configured, so an image is inlined into the post as a data URL — keep it small.",
+        });
+    }),
+);
+
+/**
+ * Upload a file: `POST /images` with the image as the raw request body.
+ *
+ * Binary rather than base64 in JSON, so a 9 MB photo does not become a 12 MB
+ * request against the API's JSON limit. The name rides in `x-file-name` — it only
+ * seeds the alt text, the stored name is generated server-side.
+ */
+api.post(
+    "/images",
+    express.raw({ type: ["image/*", "application/octet-stream"], limit: MAX_UPLOAD_BYTES }),
+    asyncRoute(async (req, res) => {
+        const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (!buffer.length) throw httpError(400, "Send the image as the request body (content-type: image/png).");
+        const name = req.get("x-file-name") ? safeDecodeURIComponent(req.get("x-file-name")) : "";
+        const image = await storeImage({ userId: req.user.id, buffer, name });
+        await logActivity(req.user.id, "image", `Added an image${image.alt ? ` (“${image.alt}”)` : ""}${image.stored === "storage" ? " to storage" : ""}.`);
+        res.status(201).json({ image });
+    }),
+);
+
+/**
+ * The same upload as a data URL, for clients that cannot send a body (a small
+ * paste, a script, the MCP-adjacent tooling). Kept because it is the easier shape
+ * to document; the composer uses the binary route above.
+ */
+api.post(
+    "/images/base64",
+    asyncRoute(async (req, res) => {
+        const decoded = decodeDataUrl(req.body?.data_url ?? req.body?.dataUrl);
+        if (!decoded) throw httpError(400, "Send the image as a data URL (data:image/png;base64,…).");
+        const image = await storeImage({ userId: req.user.id, buffer: decoded.buffer, name: req.body?.name });
+        await logActivity(req.user.id, "image", `Added an image${image.alt ? ` (“${image.alt}”)` : ""}${image.stored === "storage" ? " to storage" : ""}.`);
+        res.status(201).json({ image });
+    }),
+);
+
+/** Header values are percent-encoded; a malformed one is not worth a 400. */
+const safeDecodeURIComponent = (value) => {
+    try {
+        return decodeURIComponent(value);
+    } catch {
+        return value;
+    }
+};
+
+/**
+ * Link an image that already lives on the web — an Unsplash photo, a diagram in a
+ * repo. Nothing is fetched or copied: the URL is validated so the composer cannot
+ * insert something a blog would refuse (`javascript:`, a relative path).
+ */
+api.post(
+    "/images/link",
+    asyncRoute(async (req, res) => {
+        const raw = String(req.body?.url ?? "").trim();
+        let parsed;
+        try {
+            parsed = new URL(raw);
+        } catch {
+            throw httpError(400, "Paste the full address of the image, starting with https://.");
+        }
+        if (!["http:", "https:"].includes(parsed.protocol)) throw httpError(400, "Only http(s) image addresses can be inserted.");
+        const alt = String(req.body?.alt ?? "").trim().slice(0, 160);
+        res.json({
+            image: { url: parsed.toString(), alt, stored: "link", bytes: null, markdown: `![${alt}](${parsed.toString()})` },
         });
     }),
 );

@@ -106,6 +106,34 @@ export type PublishRecord = {
 };
 
 /**
+/** What the server did with an uploaded image. */
+export type StoredImage = {
+    url: string;
+    alt: string;
+    /** `storage` = Supabase Storage, `inline` = data URL, `link` = an existing URL. */
+    stored: "storage" | "inline" | "link";
+    bytes: number | null;
+    width?: number | null;
+    height?: number | null;
+    markdown: string;
+};
+
+export type ImageStatus = {
+    storage: "supabase" | "inline";
+    bucket: string;
+    max_upload_bytes: number;
+    max_inline_bytes: number;
+    types: string[];
+    note: string;
+};
+
+/** The applications whose live copy an edit refreshed. */
+export type LiveUpdate = {
+    updated: string[];
+    failed: { app: string; message: string }[];
+};
+
+/**
  * How to talk to a linked application. Forem sends a versioned `accept` and an
  * `api-key` header; Mataroa sends `Authorization: Bearer <key>` and addresses one
  * post by its slug. Only the fields a protocol uses are present.
@@ -286,7 +314,11 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
         },
         ...init,
     });
+    return readResponse<T>(response);
+}
 
+/** Turn one fetch response into a typed payload, or the error the UI shows. */
+async function readResponse<T>(response: Response): Promise<T> {
     let payload: any = null;
     const text = await response.text();
     if (text) {
@@ -338,7 +370,33 @@ export const api = {
         return request<{ posts: Post[] }>(`/posts${query ? `?${query}` : ""}`);
     },
     createPost: (body: Partial<Post>) => request<{ post: Post }>("/posts", { method: "POST", body: JSON.stringify(body) }),
-    updatePost: (id: string, body: Partial<Post>) => request<{ post: Post }>(`/posts/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+    /** Save an edit. A live copy on an application is updated there too. */
+    updatePost: (id: string, body: Partial<Post>) =>
+        request<{ post: Post; live_update: LiveUpdate | null }>(`/posts/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+    /** What this deployment does with an uploaded image (Storage, or inlined). */
+    imageStatus: () => request<ImageStatus>("/images/status"),
+    /**
+     * Store an image from a File: the bytes go up as the request body, not as
+     * base64 inside JSON, so a several-megabyte photo is one clean request.
+     */
+    uploadFile: async (file: File) => {
+        const response = await fetch("/api/images", {
+            method: "POST",
+            credentials: "include",
+            headers: {
+                "Content-Type": file.type || "application/octet-stream",
+                "x-file-name": encodeURIComponent(file.name),
+            },
+            body: file,
+        });
+        return readResponse<{ image: StoredImage }>(response);
+    },
+    /** Store an image given as a data URL (a paste, or a client that has no blob). */
+    uploadImage: (body: { data_url: string; name?: string }) =>
+        request<{ image: StoredImage }>("/images/base64", { method: "POST", body: JSON.stringify(body) }),
+    /** Validate an image that already lives on the web. */
+    linkImage: (body: { url: string; alt?: string }) =>
+        request<{ image: StoredImage }>("/images/link", { method: "POST", body: JSON.stringify(body) }),
     /** Publish locally and push to every application set to receive posts. */
     publishPost: (id: string) => request<{ post: Post; publish: PublishReport }>(`/posts/${id}/publish`, { method: "POST" }),
     /** Keep the draft and publish it when the date arrives. */

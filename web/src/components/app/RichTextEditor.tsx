@@ -23,6 +23,7 @@ import FormatStrikethroughIcon from "@mui/icons-material/FormatStrikethrough";
 import FormatUnderlinedIcon from "@mui/icons-material/FormatUnderlined";
 import HorizontalRuleIcon from "@mui/icons-material/HorizontalRule";
 import LinkIcon from "@mui/icons-material/Link";
+import ImageIcon from "@mui/icons-material/Image";
 import TableChartIcon from "@mui/icons-material/TableChart";
 import { BasicBlocksPlugin, HorizontalRulePlugin } from "@platejs/basic-nodes/react";
 import { BoldPlugin, CodePlugin, HighlightPlugin, ItalicPlugin, StrikethroughPlugin, UnderlinePlugin } from "@platejs/basic-nodes/react";
@@ -45,11 +46,14 @@ import {
 } from "@platejs/table";
 import { TableCellHeaderPlugin, TableCellPlugin, TablePlugin, TableProvider, TableRowPlugin, useTableElement } from "@platejs/table/react";
 import type { Value } from "platejs";
-import { Plate, PlateContent, PlateElement, useEditorRef, useEditorSelector, useElement, usePlateEditor, useSelected } from "platejs/react";
+import { Plate, PlateContent, PlateElement, createPlatePlugin, useEditorRef, useEditorSelector, useElement, usePlateEditor, useSelected } from "platejs/react";
 import { useEffect, useImperativeHandle, useState, type ReactNode, type Ref } from "react";
 import remarkGfm from "remark-gfm";
 
+import { ImageDialog } from "@/components/app/ImageDialog";
+import { api, type StoredImage } from "@/lib/api";
 import { FONTS, loadDefaultFonts, loadFont } from "@/lib/fonts";
+import { toast } from "sonner";
 import { cx } from "@/utils/cx";
 
 /**
@@ -190,6 +194,7 @@ const LinkControl = ({ active }: { active: boolean }) => {
 
 const Toolbar = () => {
     const editor = useEditorRef();
+    const images = useImageInserter(editor);
 
     // Re-render the bar whenever the marks or block under the cursor change.
     const state = useEditorSelector((editor) => {
@@ -364,11 +369,175 @@ const Toolbar = () => {
                         editor.tf.focus();
                     }}
                 />
+                <ImageControl onInserted={(image) => images.insert(image)} />
             </Box>
         </Box>
     );
 };
 
+
+/* ------------------------------------------------------------------ *
+ *  Images
+ * ------------------------------------------------------------------ *
+ *  Markdown has no image block of its own — `![alt](url)` is a paragraph that
+ *  holds one inline node. Plate's bundled media package is not installed, so the
+ *  node type is declared here and named exactly as @platejs/markdown names it,
+ *  `img` (its KEYS.img), with the alt text in `caption` — the shape its
+ *  deserializer produces. That is what makes `![alt](url)` round-trip without a
+ *  bespoke rule; this section only adds the editing experience around it.
+ *
+ *  What it adds: the picture renders in the document (not as punctuation),
+ *  clicking it selects it, and the alt text shows as a caption. The three ways to
+ *  get one in — toolbar, drop, paste — all funnel through `insertImage`, so they
+ *  behave identically.
+ * ------------------------------------------------------------------ */
+
+/** Minimal declaration of the editor's own `img` element. */
+type ImageElementNode = { type?: string; url?: string; alt?: string; caption?: string; children?: { text: string }[] };
+
+const imageUrlOf = (element: unknown) => {
+    const value = element as { url?: string; src?: string } | undefined;
+    return value?.url ?? value?.src ?? "";
+};
+
+const altOf = (element: unknown) => {
+    const value = element as { alt?: string; caption?: { text?: string }[] | string } | undefined;
+    if (typeof value?.caption === "string" && value.caption) return value.caption;
+    if (Array.isArray(value?.caption)) return value.caption.map((child) => child.text ?? "").join("");
+    return value?.alt ?? "";
+};
+
+/** Renders one image with its caption, sized to the column and never overflowing. */
+const ImageElement = ({ children, ...props }: React.ComponentProps<typeof PlateElement>) => {
+    const element = useElement() as unknown as ImageElementNode;
+    const selected = useSelected();
+    const editor = useEditorRef();
+    const url = imageUrlOf(element);
+    const alt = altOf(element);
+
+    return (
+        <PlateElement
+            {...props}
+            className={cx("my-4", selected ? "outline outline-2 outline-offset-4 outline-[#98a2b3]" : "")}
+        >
+            <Box
+                component="img"
+                src={url}
+                alt={alt}
+                contentEditable={false}
+                onClick={() => {
+                    const path = editor.api.findPath(element as never);
+                    if (path) editor.tf.select(path);
+                }}
+                sx={{
+                    display: "block",
+                    maxWidth: "100%",
+                    height: "auto",
+                    mx: "auto",
+                    border: "1px solid #e4e7ec",
+                    bgcolor: "#f9fafb",
+                    cursor: "pointer",
+                }}
+            />
+            {alt ? (
+                <Box
+                    component="span"
+                    contentEditable={false}
+                    sx={{ display: "block", mt: 0.75, textAlign: "center", fontSize: 12.5, color: "#667085" }}
+                >
+                    {alt}
+                </Box>
+            ) : null}
+            {/* A void node still has to carry its text child for Slate. */}
+            <span style={{ display: "none" }}>{children}</span>
+        </PlateElement>
+    );
+};
+
+/** The `image` node and its Markdown mapping, as a plugin for the editor. */
+const ImagePlugin = createPlatePlugin({
+    key: "img",
+    node: { isElement: true, isVoid: true, isInline: true },
+}).withComponent(ImageElement);
+
+/** The two transforms an image insert needs — all this helper asks of an editor. */
+type ImageEditor = {
+    tf: { insertNodes: (nodes: never, options?: { select?: boolean }) => void; focus: () => void };
+};
+
+/** Put an image at the caret (or on its own line, when there is no room). */
+const insertImage = (instance: unknown, image: StoredImage) => {
+    const editor = instance as ImageEditor;
+    const node = {
+        type: "img",
+        url: image.url,
+        alt: image.alt ?? "",
+        // The alt text doubles as the caption under the picture.
+        ...(image.alt ? { caption: [{ text: image.alt }] } : {}),
+        children: [{ text: "" }],
+    };
+    editor.tf.insertNodes(node as never, { select: true });
+    editor.tf.insertNodes({ type: "p", children: [{ text: "" }] } as never);
+    editor.tf.focus();
+};
+
+/**
+ * Toolbar control for images. It opens the dialog, which is where a file is
+ * chosen or an address pasted — the same dialog the drop and paste handlers use.
+ */
+const ImageControl = ({ onInserted }: { onInserted: (image: StoredImage) => void }) => {
+    const [open, setOpen] = useState(false);
+    return (
+        <>
+            <ToolButton label="Insert image" onClick={() => setOpen(true)}>
+                <ImageIcon fontSize="small" />
+            </ToolButton>
+            <ImageDialog
+                open={open}
+                onClose={() => setOpen(false)}
+                onInsert={onInserted}
+                onUpload={async (file) => {
+                    // The dialog previews and captions; the bytes take the same road
+                    // as a dropped file — one upload endpoint, one set of limits.
+                    return (await api.uploadFile(file)).image;
+                }}
+            />
+        </>
+    );
+};
+
+/**
+ * One upload at a time, in order, for a drop of several files: each insert lands
+ * after the previous one instead of racing for the same caret.
+ */
+const useImageInserter = (editor: unknown) => {
+    const [busy, setBusy] = useState(false);
+
+    const insert = async (image: StoredImage) => {
+        insertImage(editor, image);
+    };
+
+
+    const uploadFiles = async (files: File[]) => {
+        const images = files.filter((file) => file.type.startsWith("image/"));
+        if (!images.length) return false;
+        setBusy(true);
+        try {
+            for (const file of images) {
+                const { image } = await api.uploadFile(file);
+                insertImage(editor, image);
+            }
+            return true;
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "The image could not be added.");
+            return true;
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return { busy, insert, uploadFiles };
+};
 
 /* ------------------------------------------------------------------ *
  *  Tables
@@ -637,6 +806,7 @@ const plugins = [
     CodePlugin,
     HighlightPlugin,
     HorizontalRulePlugin,
+    ImagePlugin,
     ListPlugin,
     LinkPlugin,
     CodeBlockPlugin,
@@ -697,6 +867,9 @@ const EditorSurface = ({
         [editor],
     );
 
+    const images = useImageInserter(editor);
+    const [dragging, setDragging] = useState(false);
+
     return (
         <Plate
             editor={editor}
@@ -707,15 +880,45 @@ const EditorSurface = ({
         >
             <div className="border border-[#e4e7ec] bg-white">
                 {readOnly ? null : <Toolbar />}
-                <PlateContent
-                    id={id}
-                    aria-label="Post content"
-                    placeholder={placeholder}
-                    className={cx(
-                        "plate-content min-h-[480px] w-full px-6 py-5 text-[15px] leading-7 text-[#1f2933] outline-none",
-                        "data-[placeholder]:before:text-[#98a3b3]",
-                    )}
-                />
+                <div
+                    className="relative"
+                    onDragOver={(event) => {
+                        if (readOnly || !event.dataTransfer.types.includes("Files")) return;
+                        event.preventDefault();
+                        setDragging(true);
+                    }}
+                    onDragLeave={() => setDragging(false)}
+                    onDrop={(event) => {
+                        if (readOnly) return;
+                        const files = Array.from(event.dataTransfer.files ?? []);
+                        if (!files.some((file) => file.type.startsWith("image/"))) return;
+                        event.preventDefault();
+                        setDragging(false);
+                        void images.uploadFiles(files);
+                    }}
+                >
+                    <PlateContent
+                        id={id}
+                        aria-label="Post content"
+                        placeholder={placeholder}
+                        onPaste={(event: React.ClipboardEvent) => {
+                            if (readOnly) return;
+                            const files = Array.from(event.clipboardData?.files ?? []);
+                            if (!files.some((file) => file.type.startsWith("image/"))) return;
+                            event.preventDefault();
+                            void images.uploadFiles(files);
+                        }}
+                        className={cx(
+                            "plate-content min-h-[480px] w-full px-6 py-5 text-[15px] leading-7 text-[#1f2933] outline-none",
+                            "data-[placeholder]:before:text-[#98a3b3]",
+                        )}
+                    />
+                    {dragging && !readOnly ? (
+                        <div className="pointer-events-none absolute inset-0 grid place-items-center bg-[#f9fafb]/90 text-sm font-semibold text-[#475467]">
+                            Drop the image to upload it
+                        </div>
+                    ) : null}
+                </div>
                 {readOnly ? null : <TableMenu />}
             </div>
         </Plate>

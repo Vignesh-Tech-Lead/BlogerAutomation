@@ -9,7 +9,7 @@
  */
 
 import { sql, nowIso } from "./db.js";
-import { appApiForKey, publishArticle, unpublishArticle } from "./forem.js";
+import { appApiForKey, publishArticle, unpublishArticle, updateArticle } from "./forem.js";
 import { computeUnpublishAt, getPublishSettings as getPublishSettingsFor, logActivity, parsePostTags } from "./policy.js";
 import { newId } from "./security.js";
 
@@ -136,6 +136,50 @@ export async function publishPostToApplications(userId, post, mode = "auto") {
         failed: results.filter((result) => !result.ok).map(({ app, message }) => ({ app, message })),
         summary: publishSummary(results),
         refreshSyncPlatforms: () => refreshSyncPlatforms(userId, post.id),
+    };
+}
+
+/**
+ * Applications where this post is live right now, with the stored key — the
+ * records an edit has to update, and a takedown has to close.
+ */
+export const liveCopies = async (userId, postId) =>
+    sql`
+        SELECT p.*, a.url, a.api, a.api_key_encrypted
+        FROM publish_records p
+        JOIN linked_applications a ON a.id = p.app_id AND a.user_id = p.user_id
+        WHERE p.user_id = ${userId} AND p.post_id = ${postId}
+          AND p.ok = 1 AND p.unpublished_at IS NULL`;
+
+/**
+ * Push an edited body to the applications that already have the post.
+ *
+ * This is what makes the composer truthful after "Save changes" on a published
+ * post: the copy Claude created can be reviewed, reworded and given images, and
+ * the article that is already live on dev.to / Mataroa is updated in place
+ * instead of drifting from what BlogFlow shows. A failure never blocks the save —
+ * it is reported per application, and the old article simply stays as it was.
+ */
+export async function refreshLiveCopies({ userId, post }) {
+    const records = await liveCopies(userId, post.id);
+    const results = [];
+    for (const record of records) {
+        const { api, apiKey } = appApiForKey(record);
+        try {
+            const created = await updateArticle({ url: record.url, apiKey, api, remoteId: record.remote_id, article: foremArticle(post) });
+            const message = "Updated on the application.";
+            await sql`UPDATE publish_records SET message = ${message} WHERE id = ${record.id}`;
+            results.push({ app: record.app_name, ok: true, url: record.remote_url });
+        } catch (error) {
+            const message = error instanceof Error ? error.message : "The application could not be updated.";
+            await sql`UPDATE publish_records SET message = ${message} WHERE id = ${record.id}`;
+            results.push({ app: record.app_name, ok: false, message });
+        }
+    }
+    return {
+        results,
+        updated: results.filter((result) => result.ok).map((result) => result.app),
+        failed: results.filter((result) => !result.ok).map(({ app, message }) => ({ app, message })),
     };
 }
 

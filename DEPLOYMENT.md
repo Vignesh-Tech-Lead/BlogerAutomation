@@ -132,7 +132,7 @@ Required environment for auth:
 | --- | --- | --- |
 | `SUPABASE_URL` | Project Settings → API | all auth calls |
 | `SUPABASE_PUBLISHABLE_KEY` | Project Settings → API Keys (public, `sb_publishable_…`) | email + password sign-in, and the browser's reset email |
-| `SUPABASE_SECRET_KEY` | Project Settings → API Keys (secret, `sb_secret_…`) | sending invites |
+| `SUPABASE_SECRET_KEY` | Project Settings → API Keys (secret, `sb_secret_…`) | sending invites, and uploading post images to Storage |
 | `APP_URL` | your deployment URL | invite / reset email redirect |
 
 Each value has aliases, so a config written for Next.js works unchanged:
@@ -141,6 +141,12 @@ Each value has aliases, so a config written for Next.js works unchanged:
 `SUPABASE_SERVICE_ROLE_KEY` are all accepted. Old JWT keys and the new opaque
 keys both work — the only difference is transport: an opaque key travels on the
 `apikey` header only, never as `Authorization: Bearer`.
+
+`SUPABASE_SECRET_KEY` is also what puts post images in **Supabase Storage**: with it set,
+an upload goes to the `post-images` bucket (created public on first use) and the post only
+carries the object URL. Without it images are inlined into the post as data URLs instead —
+fine for a small paste, but a post stops being readable Markdown, so set it on the
+deployment that real people use.
 
 Without the first two, `/login` shows "Sign-in is not available yet" and the API
 answers `503` with the missing keys named — it never falls back to a local

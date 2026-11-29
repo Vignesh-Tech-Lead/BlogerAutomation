@@ -21,6 +21,7 @@ import DeleteIcon from "@mui/icons-material/Delete";
 import PersonIcon from "@mui/icons-material/Person";
 
 import { Button } from "@/components/base/buttons/button";
+import { CoverSwatch } from "@/components/app/CoverField";
 import { Card, CardHeader, EmptyState, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
 import { Meter } from "@/components/app/widgets";
 import { Modal } from "@/components/app/Modal";
@@ -242,9 +243,16 @@ export const MyBlogs = () => {
                                     onClick={() => setSelected(post)}
                                     className="flex min-w-0 flex-1 items-center gap-3 text-left"
                                 >
-                                    <span className={cx("size-11 shrink-0 rounded-lg", coverGradients[post.cover] ?? coverGradients.violet)} />
+                                    <CoverSwatch post={post} className="size-11 shrink-0 rounded-lg" />
                                     <div className="min-w-0">
-                                        <p className="truncate text-sm font-semibold text-primary">{post.title}</p>
+                                        <button
+                                            type="button"
+                                            onClick={() => navigate(`/blogs/${post.id}/edit?from=my-blogs`)}
+                                            title="Open in the editor"
+                                            className="block max-w-full truncate text-left text-sm font-semibold text-primary hover:underline"
+                                        >
+                                            {post.title}
+                                        </button>
                                         <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-tertiary">
                                             <span>{post.category}</span>
                                             <span className="size-1 rounded-full bg-gray-300" />

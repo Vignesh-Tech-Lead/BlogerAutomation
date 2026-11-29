@@ -12,6 +12,7 @@ import RefreshIcon from "@mui/icons-material/Refresh";
 import SearchIcon from "@mui/icons-material/Search";
 
 import { Button } from "@/components/base/buttons/button";
+import { CoverSwatch } from "@/components/app/CoverField";
 import { Card, CardGroup, EmptyState, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
 import { api, type Post } from "@/lib/api";
 import { coverGradients, formatNumber, relativeTime, useDebounced } from "@/lib/format";
@@ -116,13 +117,20 @@ export const Blogs = () => {
                         <CardGroup>
                             {grouped.map((post) => (
                                 <div key={post.id} className="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:gap-4">
-                                    <span className={cx("hidden size-10 shrink-0 sm:block", coverGradients[post.cover] ?? coverGradients.violet)} />
+                                    <CoverSwatch post={post} className="hidden size-10 shrink-0 sm:block" />
                                     <div className="min-w-0 flex-1">
                                         <div className="flex items-center gap-2">
                                             <StatusPill status={post.status} />
                                             <span className="text-xs text-[#98a2b3]">{post.category}</span>
                                         </div>
-                                        <h3 className="mt-1 truncate text-sm font-semibold text-[#1f2933]">{post.title}</h3>
+                                        <button
+                                            type="button"
+                                            onClick={() => navigate(`/blogs/${post.id}/edit?from=blogs`)}
+                                            title="Open in the editor"
+                                            className="mt-1 block max-w-full truncate text-left text-sm font-semibold text-[#1f2933] hover:underline"
+                                        >
+                                            {post.title}
+                                        </button>
                                         <p className="mt-0.5 line-clamp-1 text-xs text-[#667085]">{post.excerpt || post.content.slice(0, 120)}</p>
                                     </div>
                                     <div className="flex items-center gap-4 text-xs text-[#667085] sm:w-56 sm:justify-end">

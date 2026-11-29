@@ -158,6 +158,50 @@ export async function publishArticle({ url, apiKey, api, article }) {
 }
 
 /**
+ * Update an article that is already on the application.
+ *
+ * This is what an edit to a published post goes through: the copy is reviewed in
+ * the composer, and the live article is brought in line with it. Forem wants
+ * `PUT /api/articles/:id` with the full `article` object (this is not the same
+ * call as unpublishing); Mataroa takes a `PATCH` on the post slug. A 404 means
+ * the article is gone from the application, which is worth saying rather than
+ * silently republishing a duplicate.
+ */
+export async function updateArticle({ url, apiKey, api, remoteId, article }) {
+    const mcp = api ?? {};
+    if (!remoteId) throw new Error("The application has no record of this article, so it cannot be updated.");
+    if (isMataroa(mcp)) {
+        return updateMataroa({
+            baseUrl: normaliseBaseUrl(url),
+            apiKey,
+            api: mcp,
+            remoteId,
+            post: { title: article.title, content: article.body_markdown, excerpt: article.description },
+        });
+    }
+    const path = mcp.update?.path ?? mcp.publish?.path ?? "/api/articles";
+    const endpoint = `${resolve(normaliseBaseUrl(url), path)}/${encodeURIComponent(remoteId)}`;
+    const result = await request({
+        url: endpoint,
+        method: mcp.update?.method ?? "PUT",
+        apiKey,
+        keyHeader: mcp.key_header ?? "api-key",
+        accept: mcp.accept ?? "application/vnd.forem.api-v1+json",
+        body: { article },
+    });
+    if (!result.ok) {
+        if (result.status === 404) throw new Error("The article no longer exists on the application — remove it here and publish again.");
+        throw new Error(describe(result.status, result.text?.slice(0, 160)));
+    }
+    const updated = result.payload ?? {};
+    return {
+        ...updated,
+        remote_id: updated.id == null ? String(remoteId) : String(updated.id),
+        remote_url: updated.url || updated.canonical_url || "",
+    };
+}
+
+/**
  * Take a published article down again — used when a post is recycled or an
  * article is removed from an application. Forem treats this as "unpublish" and
  * accepts an empty body, which is why no article payload is sent.
@@ -303,4 +347,24 @@ async function unpublishMataroa({ baseUrl, apiKey, api, remoteId }) {
     return result.payload;
 }
 
-export { isMataroa, publishMataroa, unpublishMataroa, testMataroa };
+/**
+ * Bring a live Mataroa post in line with an edit. Only the fields that change are
+ * sent, so `published_at` (and therefore the post staying public) is untouched.
+ */
+async function updateMataroa({ baseUrl, apiKey, api, remoteId, post }) {
+    const endpoint = resolve(baseUrl, mataroaPath(api, "update", "/api/posts/:id/", remoteId));
+    const body = { title: post.title, body: post.content || post.excerpt || post.title };
+    const result = await mataroaRequest({ url: endpoint, method: api?.update?.method ?? "PATCH", apiKey, body });
+    if (!result.ok) {
+        if (result.status === 404) throw new Error("The post no longer exists on Mataroa — remove it here and publish again.");
+        throw new Error(describe(result.status, result.text?.slice(0, 160)));
+    }
+    const updated = result.payload ?? {};
+    return {
+        ...updated,
+        remote_id: updated.slug ? String(updated.slug) : String(remoteId),
+        remote_url: updated.url || "",
+    };
+}
+
+export { isMataroa, publishMataroa, unpublishMataroa, testMataroa, updateMataroa };

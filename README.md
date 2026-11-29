@@ -64,11 +64,12 @@ global 30-day timer:
 | **Linked Application** | Each application is configured by hand with three fields — **name**, **URL** and **API key** (stored hashed, shown only as a masked hint). No provider catalogue or suggestions. Per-application auto-publish toggle, edit, “send test post”, remove. |
 | **Settings → Account** | Editable display name, member-since / last sign-in, a pointer to Supabase for password resets, and an invite form listing pending invites. |
 | **Settings → API recycle period** | Day slider + presets + numeric input, auto-recycle switch, grace period, **live schedule preview table** (removal date + days left for each live post), and instant re-stamping of live posts on save. |
-| **Editing** | A saved draft opens at `/blogs/:id/edit` in the full-page composer — same editor, same toolbar, nothing lost — and saves back to the same post. (The old in-dialog editor mounted before the post's text arrived, which left the document empty and unwritable.) |
+| **Editing** | **Every post opens in the editor**, whatever its state: a draft, one Claude wrote over MCP, a scheduled one, a recycled one (editing it brings it back to drafts) and a post that is already live. The title in either list is a link into `/blogs/:id/edit`, so review is one click from wherever you are. Saving a post that is live on an application **updates that article too** (Forem `PUT /api/articles/:id`, Mataroa `PATCH /api/posts/<slug>/`), so what you review is what readers get; the composer names the applications it updated, or which one refused and why. |
 | **Settings → MCP servers** | The workspace's own MCP endpoint with a copy-ready URL and the exact ChatGPT steps, the list of apps currently authorised (disconnect any), plus registration of other HTTP/SSE/stdio servers. |
 | **Settings → API keys** | Create with scopes **and a rotation period** (week / month / 3 months / 6 months / year / never), one-time secret reveal, rotate (restarts the key's own window), revoke. Each key shows its window, created date and either its next rotation with days left or “never expires”. A workspace default decides what a new key gets. API keys authenticate real requests (`x-api-key`). |
 | **Scheduling** | **Publish later** in the composer and on any draft: a calendar day + time (with one-click presets), a cancel that returns the post to a plain draft, and **publish now** to override a future date. Scheduled posts show when they go out; the sweep that publishes them runs on every read plus the nightly cron, so a missed minute is harmless. |
-| **Create blog** | A dedicated page (not a dialog) at `/blogs/new`: title, Plate rich-text editor with a two-row document toolbar (block style, font family and size, bold/italic/underline/strike/inline code/highlight; alignment, lists, quote, link, divider, code block, table), summary, category, tags, plus *Save draft* / *Publish*. The editor stores Markdown, so published content stays plain text. Every font family in the toolbar loads from Google Fonts on demand (`web/src/lib/fonts.ts`), so the chosen face is the face shown; tables render as real `<table>/<tbody>/<tr>/<th>/<td>` with hairline borders and a header row, and a row/column menu follows the caret.
+| **Create blog** | A dedicated page (not a dialog) at `/blogs/new`: title, Plate rich-text editor with a two-row document toolbar (block style, font family and size, bold/italic/underline/strike/inline code/highlight; alignment, lists, quote, link, divider, code block, table, images), **cover image**, summary, category, tags, plus *Save draft* / *Publish*. The editor stores Markdown, so published content stays plain text. Every font family in the toolbar loads from Google Fonts on demand (`web/src/lib/fonts.ts`), so the chosen face is the face shown; tables render as real `<table>/<tbody>/<tr>/<th>/<td>` with hairline borders and a header row, and a row/column menu follows the caret.
+| **Images** | Three ways in: **Insert image** in the toolbar (upload a file or paste an image URL, with a preview and alt text), **drop** a file onto the writing surface, or **paste** one from the clipboard. A picture renders in the document as a picture and is saved as `![alt](url)`, which dev.to and Mataroa both render. Files go to **Supabase Storage** (bucket `post-images`, created on first use, public read, long cache) and the post carries only the URL; with no Storage configured the image is inlined as a data URL instead of failing, so the composer works offline. A **cover image** is uploaded or linked the same way, and the list views show it in place of the tint. |
 | **Extras** | Toasts (Sonner), skeleton loaders, empty states, responsive down to mobile, settings audit trail + activity log. |
 
 MUI components used: AppBar/Toolbar, Container, Paper/Card, Table family, Dialog, TextField (incl. `select` and multiline), Button/IconButton, Checkbox, Switch, Slider, Chip, Menu, Alert, Avatar, Tooltip, and `@mui/icons-material`. The theme lives in `web/src/theme/mui.ts` (flat surfaces, no elevation) and is applied by `web/src/theme/MuiProvider.tsx`.
@@ -126,7 +127,7 @@ with two test accounts (`smoke@blogflow.test` / `Strong#Pass2026`); point
 npm run dev:server   # API only (node --watch)
 npm run dev:web      # frontend only
 npm run build        # production build of the SPA
-npm run smoke        # 114-check API suite (needs a running API + Supabase auth)
+npm run smoke        # 137-check API suite (needs a running API + Supabase auth)
 npm run fake:forem   # stand-in Forem on :4321 — FOREM_TEST_URL for the smoke test
 npm run fake:mataroa # stand-in Mataroa on :4322 — MATAROA_TEST_URL for the smoke test
 ```
@@ -201,10 +202,14 @@ POST /auth/login · POST /auth/logout · GET /auth/me · PATCH /auth/profile
 GET  /auth/status · GET /auth/health
 GET/POST /auth/invites
 GET  /overview
-GET/POST /posts · GET/PUT/DELETE /posts/:id
+GET/POST /posts · GET/PUT/DELETE /posts/:id                    (PUT edits any post; a live copy is updated too)
 POST /posts/:id/publish · /recycle · /restore
 POST /posts/:id/publish/:appId                                (send this post to one application now)
 DELETE /posts/:id/publish/:appId                              (take it down from one application)
+GET  /images/status                                          (storage or inline, and the limits)
+POST /images                                                 (raw body: an image file; x-file-name seeds the alt text)
+POST /images/base64                                          (same, as {data_url})
+POST /images/link                                            (validate {url} without storing anything)
 GET  /library                                              (application catalogue: Forem, Mataroa)
 GET/POST /linked-apps · PATCH/DELETE /linked-apps/:id
 POST /linked-apps/test                                     (prove a key before saving)
@@ -243,6 +248,31 @@ straight into the body), and a created post is identified by its **slug**, which
 as the post's remote id. A post is public only when `published_at` is set, so unpublishing
 is the same `PATCH` with an empty `published_at` — which is also how a recycle removes it.
 Blog URLs look like `https://<username>.mataroa.blog/blog/<slug>/`.
+
+### Reviewing what Claude wrote, and images
+
+Posts created over MCP are ordinary posts: they appear in **My Blogs** and **Blogs**, and
+their title opens the same composer a hand-written draft uses. Editing one is not a
+local-only change — if the post is live on an application, **Save changes** also updates
+the article there, so review in the UI and the published copy never drift. The same holds
+for `update_post` over MCP.
+
+Images are stored by the API and referenced by URL, which keeps a post body as Markdown that
+every application understands:
+
+| Route | What it does |
+| --- | --- |
+| `GET /images/status` | Whether this deployment writes to Supabase Storage or inlines, plus the size limits. |
+| `POST /images` | The image as the raw request body (`content-type: image/png`), name in `x-file-name`. |
+| `POST /images/base64` | The same upload as `{ data_url }`, for clients that cannot send a body. |
+| `POST /images/link` | Validate an existing image URL; nothing is fetched or copied. |
+
+The type is decided by the file's **magic bytes**, not its extension; PNG, JPEG, GIF and WebP
+are accepted, up to 10 MB when uploading to Storage and 2 MB when inlining. Objects land at
+`<userId>/<yyyy-mm>/<uuid>.<ext>` in the `post-images` bucket, which is created public on
+first use — an image in a published post has to load for readers who are not signed in.
+`SUPABASE_URL` and `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`) are what enable
+Storage; without them the composer still works, inlining the image as a data URL.
 
 ## Connecting ChatGPT to the MCP endpoint
 

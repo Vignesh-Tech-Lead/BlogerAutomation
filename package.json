@@ -20,7 +20,7 @@
     "db:migrate": "node scripts/migrate.mjs",
     "vercel:build": "npm --workspace web run build",
     "db:reset": "node scripts/reset-db.mjs",
-    "check": "node --check server/src/app.js && node --check server/src/routes-api.js && node --check server/src/routes-auth.js",
+    "check": "node --check server/src/app.js && node --check server/src/routes-api.js && node --check server/src/routes-auth.js && node --check server/src/images.js && node --check server/src/publishing.js && node --check server/src/forem.js",
     "auth:stub": "node scripts/mock-auth.mjs"
   },
   "devDependencies": {

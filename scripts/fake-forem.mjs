@@ -41,13 +41,32 @@ app.post("/api/articles", (req, res) => {
     res.status(201).json(article);
 });
 
-// Forem's unpublish: PUT /api/articles/:id with `published: false`.
+/**
+ * Forem's PUT /api/articles/:id is used for both an edit and an unpublish: an
+ * `article` with fields replaces them, `published: false` takes it down. Both are
+ * recorded so the suite can tell an update from a takedown.
+ */
 app.put("/api/articles/:id", (req, res) => {
     if (!authorised(req)) return res.status(401).json({ error: "unauthorized" });
     const article = articles.get(Number(req.params.id));
     if (!article) return res.status(404).json({ error: "not found" });
-    article.published = req.body?.article?.published ?? false;
+    const patch = req.body?.article ?? {};
+    if (patch.title !== undefined) article.title = patch.title;
+    if (patch.body_markdown !== undefined) article.body_markdown = patch.body_markdown;
+    if (patch.description !== undefined) article.description = patch.description;
+    if (patch.published !== undefined) article.published = patch.published;
+    article.updated = true;
+    article.updates = (article.updates ?? 0) + 1;
     res.json(article);
+});
+
+// The suite resets this between runs: a second run must not see the first run's
+// articles, or "publishing does not duplicate" would be untestable.
+app.delete("/api/articles", (req, res) => {
+    if (!authorised(req)) return res.status(401).json({ error: "unauthorized" });
+    articles.clear();
+    nextId = 1;
+    res.json({ ok: true });
 });
 
 app.get("/api/articles", (req, res) => {

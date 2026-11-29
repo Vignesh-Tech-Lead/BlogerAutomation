@@ -23,7 +23,7 @@ import {
     savePublishSettings,
 } from "./policy.js";
 import { slugify } from "./slug.js";
-import { publishScheduledPost, runScheduledPublishes } from "./publishing.js";
+import { liveCopies, publishScheduledPost, refreshLiveCopies, refreshSyncPlatforms, runScheduledPublishes } from "./publishing.js";
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
 export const SERVER_NAME = "blogflow";
@@ -185,7 +185,8 @@ export const TOOLS = [
     {
         name: "update_post",
         title: "Edit a post",
-        description: "Change an existing post's title, body, summary, category or tags. Only the fields you send are changed.",
+        description:
+            "Change an existing post's title, body, summary, category or tags. Only the fields you send are changed. An edit to a post that is already published is pushed to every application holding it, so the live article is updated too.",
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
         inputSchema: {
             type: "object",
@@ -210,7 +211,18 @@ export const TOOLS = [
                     word_count = ${content.split(/\s+/).filter(Boolean).length}, updated_at = ${new Date().toISOString()}
                 WHERE id = ${current.id} AND user_id = ${userId}`;
             await logActivity(userId, "draft", `Edited “${title}” (via MCP).`, current.id);
-            return ok({ updated: true, post: postSummary(await getPost(userId, current.id)) });
+
+            // The same rule the composer follows: an edit to a post that is live on
+            // an application is pushed there, so a review done in chat reaches
+            // dev.to / Mataroa instead of only changing the local copy.
+            let liveUpdate = null;
+            if (await liveCopies(userId, current.id)) {
+                const edited = await getPost(userId, current.id);
+                const report = await refreshLiveCopies({ userId, post: edited });
+                await refreshSyncPlatforms(userId, current.id);
+                liveUpdate = { updated: report.updated, failed: report.failed };
+            }
+            return ok({ updated: true, post: postSummary(await getPost(userId, current.id)), live_update: liveUpdate });
         },
     },
     {

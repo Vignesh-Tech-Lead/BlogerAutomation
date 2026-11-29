@@ -33,6 +33,13 @@ const slugify = (title) =>
 /** slug → post. Kept so publishing and taking one down can both be proven. */
 const posts = new Map();
 
+// A reset hook for the suite: one run must not inherit another run's posts.
+app.delete("/api/posts/", (req, res) => {
+    if (!authorised(req)) return res.status(401).json({ ok: false, error: "unauthorized" });
+    posts.clear();
+    res.json({ ok: true });
+});
+
 app.get("/api/posts/", (req, res) => {
     if (!authorised(req)) return res.status(401).json({ ok: false, error: "unauthorized" });
     res.json({ ok: true, post_list: [...posts.values()] });

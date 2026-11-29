@@ -26,6 +26,7 @@ import RefreshIcon from "@mui/icons-material/Refresh";
 import DnsIcon from "@mui/icons-material/Dns";
 import SettingsIcon from "@mui/icons-material/Settings";
 import ShieldIcon from "@mui/icons-material/Shield";
+import ImageIcon from "@mui/icons-material/Image";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
 import PersonIcon from "@mui/icons-material/Person";
 import FlashOnIcon from "@mui/icons-material/FlashOn";
@@ -64,6 +65,8 @@ const activityIcon: Record<string, typeof FlashOnIcon> = {
     settings: SettingsIcon,
     account: CheckCircleIcon,
     deleted: WarningAmberIcon,
+    image: ImageIcon,
+    attention: WarningAmberIcon,
 };
 
 function SendIcon() {

@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
+import { CoverField } from "@/components/app/CoverField";
 import { RichTextEditor, type RichTextHandle } from "@/components/app/RichTextEditor";
 import { Card, PageHeader } from "@/components/app/ui";
 import { ScheduleDialog } from "@/components/app/ScheduleDialog";
@@ -42,8 +43,11 @@ export const CreateBlog = () => {
     const [content, setContent] = useState("");
     const [category, setCategory] = useState("Growth");
     const [tags, setTags] = useState("");
+    const [cover, setCover] = useState("violet");
     const [saving, setSaving] = useState(false);
     const [scheduleOpen, setScheduleOpen] = useState(false);
+    /** Applications whose live article the last save refreshed. */
+    const [liveNotice, setLiveNotice] = useState<string | null>(null);
 
     // Opening the composer from a filtered list keeps the reader's context.
     const returnTo = params.get("from") ?? "my-blogs";
@@ -61,6 +65,7 @@ export const CreateBlog = () => {
                 setContent(loaded.content);
                 setCategory(loaded.category);
                 setTags(loaded.tags.join(", "));
+                setCover(loaded.cover || "violet");
             })
             .catch((error) => active && setLoadError(error instanceof Error ? error.message : "Could not open that post."))
             .finally(() => active && setLoading(false));
@@ -73,6 +78,7 @@ export const CreateBlog = () => {
         title: title.trim(),
         excerpt: excerpt.trim(),
         content: editorRef.current?.getMarkdown() ?? content,
+        cover,
         category,
         tags: tags
             .split(",")
@@ -83,7 +89,17 @@ export const CreateBlog = () => {
     /** Save (create or update) and hand back the stored post. */
     const persist = async () => {
         const body = fields();
-        if (editing) return (await api.updatePost(post!.id, body)).post;
+        if (editing) {
+            const { post: saved, live_update: liveUpdate } = await api.updatePost(post!.id, body);
+            const updated = liveUpdate?.updated ?? [];
+            const failed = liveUpdate?.failed ?? [];
+            if (failed.length) {
+                setLiveNotice(`Saved here, but ${failed.map((row) => `${row.app} could not be updated (${row.message})`).join("; ")}.`);
+            } else if (updated.length) {
+                setLiveNotice(`The live copy on ${updated.join(", ")} was updated.`);
+            }
+            return saved;
+        }
         return (await api.createPost(body)).post;
     };
 
@@ -172,6 +188,29 @@ export const CreateBlog = () => {
                 }
             />
 
+            {liveNotice ? (
+                <Card sx={{ p: 2, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1.5 }}>
+                    <SendIcon fontSize="small" />
+                    <Typography variant="body2" sx={{ flex: 1, minWidth: 220 }}>
+                        {liveNotice}
+                    </Typography>
+                    <Button size="small" onClick={() => setLiveNotice(null)}>
+                        Dismiss
+                    </Button>
+                </Card>
+            ) : null}
+
+            {post?.status === "published" ? (
+                <Card sx={{ p: 2, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1.5 }}>
+                    <SendIcon fontSize="small" />
+                    <Typography variant="body2" sx={{ flex: 1, minWidth: 220 }}>
+                        This post is live. Saving changes updates the article on{" "}
+                        <strong>{post.sync_platforms.length ? post.sync_platforms.join(", ") : "every application that has it"}</strong> too, so what
+                        you review here is what readers see.
+                    </Typography>
+                </Card>
+            ) : null}
+
             {post?.status === "scheduled" && post.scheduled_at ? (
                 <Card sx={{ p: 2, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1.5 }}>
                     <ScheduleIcon fontSize="small" />
@@ -211,6 +250,12 @@ export const CreateBlog = () => {
 
                 {/* ---- Metadata ---- */}
                 <Stack spacing={2}>
+                    <Card sx={{ p: 2.5 }}>
+                        <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1.5 }}>
+                            Cover image
+                        </Typography>
+                        <CoverField value={cover} onChange={setCover} compact />
+                    </Card>
                     <Card sx={{ p: 2.5 }}>
                         <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1.5 }}>
                             Details

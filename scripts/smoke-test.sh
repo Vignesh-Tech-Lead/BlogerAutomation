@@ -78,6 +78,41 @@ check "a due schedule publishes by itself" published "$(curl -s -b /tmp/u.txt $B
 SDID=$(curl -s -b /tmp/u.txt -X POST $B/posts -H "$J" -d '{"title":"Publish now test","content":"body"}' | jget 'j.post.id')
 curl -s -o /dev/null -b /tmp/u.txt -X POST $B/posts/$SDID/schedule -H "$J" -d "{\"scheduled_at\":\"$(node -e "console.log(new Date(Date.now()+86400000).toISOString())")\"}"
 check "publish-now overrides a future schedule" published "$(curl -s -b /tmp/u.txt -X POST $B/posts/$SDID/publish-now | jget 'j.post.status')"
+echo "== 7c. Every post is editable — a recycled one, and a live one reaching its applications"
+RECID=$(curl -s -b /tmp/u.txt -X POST $B/posts -H "$J" -d '{"title":"Post to recycle and edit","content":"body","category":"General"}' | jget 'j.post.id')
+curl -s -o /dev/null -b /tmp/u.txt -X POST $B/posts/$RECID/publish
+curl -s -o /dev/null -b /tmp/u.txt -X POST $B/posts/$RECID/recycle
+check "the post is recycled" recycled "$(curl -s -b /tmp/u.txt $B/posts/$RECID | jget 'j.post.status')"
+check "a recycled post opens for editing" 200 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X PUT $B/posts/$RECID -H "$J" -d '{"title":"Post recycled then edited","content":"edited after recycle"}')"
+check "editing it brings it back to drafts" draft "$(curl -s -b /tmp/u.txt $B/posts/$RECID | jget 'j.post.status')"
+curl -s -o /dev/null -b /tmp/u.txt -X DELETE $B/posts/$RECID
+
+echo "== 7d. Images: upload, link, limits"
+# Nothing may already be here when the suite asserts about "the" one post.
+if [ -n "${FOREM_TEST_URL:-}" ]; then curl -s -X DELETE -H 'api-key: forem-valid-key-123' $FOREM_TEST_URL/api/articles > /dev/null; fi
+if [ -n "${MATAROA_TEST_URL:-}" ]; then curl -s -X DELETE -H 'authorization: Bearer mataroa-valid-key-123' $MATAROA_TEST_URL/api/posts/ > /dev/null; fi
+IMGSTAT=$(curl -s -b /tmp/u.txt $B/images/status)
+check "the image endpoint says where files go" 1 "$(echo "$IMGSTAT" | jget '["supabase","inline"].includes(j.storage)?1:0')"
+# A 1x1 PNG, base64 — real bytes, so the magic-number check is exercised.
+PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=='
+printf '%s' "$PNG" | base64 -d > /tmp/smoke.png
+check "a binary upload is accepted" 201 "$(curl -s -o /tmp/up.json -w "%{http_code}" -b /tmp/u.txt -X POST $B/images -H 'content-type: image/png' -H 'x-file-name: a%20small%20chart.png' --data-binary @/tmp/smoke.png)"
+UP=$(cat /tmp/up.json)
+check "an uploaded image comes back as a url" 1 "$(echo "$UP" | jget 'j.image.url.length>10?1:0')"
+check "the upload keeps the alt text from the file name" "a small chart" "$(echo "$UP" | jget 'j.image.alt')"
+check "the upload reports its own size" 1 "$(echo "$UP" | jget 'j.image.width')"
+check "a markdown image is ready to insert" 1 "$(echo "$UP" | jget 'j.image.markdown.startsWith("![a small chart](")?1:0')"
+check "a file with no image bytes is refused" 400 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X POST $B/images -H 'content-type: image/png' --data-binary 'hello world, not an image')"
+check "the data-url route works too" 201 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X POST $B/images/base64 -H "$J" -d "{\"data_url\":\"data:image/png;base64,$PNG\"}")"
+check "a linked image url is accepted" 1 "$(curl -s -b /tmp/u.txt -X POST $B/images/link -H "$J" -d '{"url":"https://images.example.com/a.png","alt":"A chart"}' | jget 'j.image.stored==="link"?1:0')"
+check "a javascript url is refused" 400 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X POST $B/images/link -H "$J" -d '{"url":"javascript:alert(1)"}')"
+IMGURL=$(echo "$UP" | jget 'j.image.url')
+IMGID=$(curl -s -b /tmp/u.txt -X POST $B/posts -H "$J" -d "{\"title\":\"Post with an image\",\"content\":\"Intro\\n\\n![A small chart]($IMGURL)\\n\\nOutro\",\"cover\":\"$IMGURL\"}" | jget 'j.post.id')
+check "a body with an image saves and reads back" 1 "$(curl -s -b /tmp/u.txt $B/posts/$IMGID | grep -c '!\[')"
+check "a cover image is kept as an image" 1 "$(curl -s -b /tmp/u.txt $B/posts/$IMGID | jget '/(https?:|data:image)/.test(j.post.cover)?1:0')"
+check "a bogus cover is refused" 400 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X PUT $B/posts/$IMGID -H "$J" -d '{"cover":"javascript:alert(1)//"}')"
+curl -s -o /dev/null -b /tmp/u.txt -X DELETE $B/posts/$IMGID
+
 # Leave the workspace as section 8 expects: exactly one live post.
 curl -s -o /dev/null -b /tmp/u.txt -X DELETE $B/posts/$DID
 curl -s -o /dev/null -b /tmp/u.txt -X DELETE $B/posts/$SDID
@@ -236,6 +271,8 @@ check "Mataroa points at its API docs" "https://mataroa.blog/api/docs/" "$(echo 
 # check still proves that an unreachable application is reported, never stored.
 FAKE=${FOREM_TEST_URL:-}
 if [ -n "$FAKE" ]; then
+  # Start from an empty application, so "one copy" means this run's one copy.
+  curl -s -X DELETE -H 'api-key: forem-valid-key-123' $FAKE/api/articles > /dev/null
   GOOD=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d "{\"library_id\":\"devto\",\"url\":\"$FAKE\",\"api_key\":\"forem-valid-key-123\"}")
   check "a valid key is accepted" true "$(echo "$GOOD" | jget 'String(j.ok)')"
   check "the test names the account" true "$(echo "$GOOD" | grep -c '@vignesh' | awk '{print ($1>0)?"true":"false"}')"
@@ -258,6 +295,20 @@ if [ -n "$FAKE" ]; then
   check "the article exists on the application" 1 "$(curl -s -H 'api-key: forem-valid-key-123' $FAKE/api/articles | grep -c 'must reach the application')"
   check "the post records where it lives" 1 "$(curl -s -b /tmp/u.txt $B/posts/$PUBID | grep -c '"remote_url":"http://127.0.0.1')"
 
+  # Reviewing a post that Claude created: an edit must reach the live article, not
+  # just the copy in BlogFlow.
+  EDITRES=$(curl -s -b /tmp/u.txt -X PUT $B/posts/$PUBID -H "$J" -d '{"title":"Article that must reach the application","content":"Rewritten body after review.","category":"Automation","tags":["devto"]}')
+  check "an edit of a live post is accepted" 1 "$(echo "$EDITRES" | jget 'j.live_update?.updated?.length>0?1:0')"
+  check "the edit names the application it updated" "DEV Community" "$(echo "$EDITRES" | jget '(j.live_update?.updated||[]).join()')"
+  check "the application now serves the edited body" 1 "$(curl -s -H 'api-key: forem-valid-key-123' $FAKE/api/articles | grep -c 'Rewritten body after review')"
+  check "the application still has one copy of the article" 1 "$(curl -s -H 'api-key: forem-valid-key-123' $FAKE/api/articles | jget 'j.filter(a=>a.title==="Article that must reach the application").length')"
+
+  # The same review done from a chat: an MCP edit must reach the live article too.
+  # (The MCP endpoint takes an OAuth token or the signed-in session, not bf_live_ keys.)
+  MCPEDIT=$(curl -s -b /tmp/u.txt -X POST $B/mcp -H "$J" -d "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"update_post\",\"arguments\":{\"id\":\"$PUBID\",\"content_markdown\":\"Body edited over MCP.\"}}}")
+  check "an MCP edit reports the application it updated" 1 "$(echo "$MCPEDIT" | grep -c 'live_update')"
+  check "an MCP edit updates the live article" 1 "$(curl -s -H 'api-key: forem-valid-key-123' $FAKE/api/articles | grep -c 'Body edited over MCP')"
+
   # Auto-publish is on for a library application, so a local publish reaches it too.
   AUTONEW=$(curl -s -b /tmp/u.txt -X POST $B/posts -H "$J" -d '{"title":"Auto published article","content":"Auto body.","category":"Automation"}')
   AUTOID=$(echo "$AUTONEW" | jget 'j.post.id')
@@ -275,6 +326,7 @@ fi
 # ---- Mataroa: a different protocol (Bearer auth, no `article` wrapper) --------
 MATAROA=${MATAROA_TEST_URL:-}
 if [ -n "$MATAROA" ]; then
+  curl -s -X DELETE -H 'authorization: Bearer mataroa-valid-key-123' $MATAROA/api/posts/ > /dev/null
   MATEST=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d "{\"library_id\":\"mataroa\",\"url\":\"$MATAROA\",\"api_key\":\"mataroa-valid-key-123\"}")
   check "Mataroa accepts a bearer key" true "$(echo "$MATEST" | jget 'String(j.ok)')"
   check "a wrong Mataroa key is refused" false "$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d "{\"library_id\":\"mataroa\",\"url\":\"$MATAROA\",\"api_key\":\"nope\"}" | jget 'String(j.ok)')"
@@ -286,6 +338,11 @@ if [ -n "$MATAROA" ]; then
   check "the Mataroa post is live with its own url" 1 "$(echo "$MAMAP" | grep -c 'blog/mataroa-article/')"
   check "the article exists on the Mataroa blog" 1 "$(curl -s -H 'authorization: Bearer mataroa-valid-key-123' $MATAROA/api/posts/ | grep -c 'Mataroa article')"
   check "the post records the Mataroa url" 1 "$(curl -s -b /tmp/u.txt $B/posts/$MAID | grep -c 'blog/mataroa-article')"
+  # An edit reaches Mataroa through PATCH on the slug, not a second publish.
+  MAEDIT=$(curl -s -b /tmp/u.txt -X PUT $B/posts/$MAID -H "$J" -d '{"title":"Mataroa article","content":"Body for Mataroa, reviewed.","category":"General"}')
+  check "editing a live Mataroa post updates it" 1 "$(echo "$MAEDIT" | jget 'j.live_update?.updated?.length>0?1:0')"
+  check "Mataroa serves the reviewed body" 1 "$(curl -s -H 'authorization: Bearer mataroa-valid-key-123' $MATAROA/api/posts/ | grep -c 'Body for Mataroa, reviewed')"
+  check "the edit did not duplicate the Mataroa post" 1 "$(curl -s -H 'authorization: Bearer mataroa-valid-key-123' $MATAROA/api/posts/ | jget 'j.post_list.filter(p=>p.slug==="mataroa-article").length')"
   curl -s -b /tmp/u.txt -X DELETE $B/posts/$MAID/publish/$MA > /dev/null
   check "Mataroa unpublishes (empty published_at)" null "$(curl -s -H 'authorization: Bearer mataroa-valid-key-123' $MATAROA/api/posts/ | jget 'j.post_list.find(p=>p.slug==="mataroa-article").published_at')" 
   curl -s -b /tmp/u.txt -X DELETE $B/linked-apps/$MA > /dev/null
