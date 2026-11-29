@@ -1,19 +1,19 @@
+import InputAdornment from "@mui/material/InputAdornment";
+import TextField from "@mui/material/TextField";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import {
-    ArrowUpRight,
-    BookOpen01,
-    Calendar,
-    ClockRewind,
-    Edit04,
-    Eye,
-    Sliders01,
-    Plus,
-    RefreshCw03,
-    SearchLg,
-    Send01,
-} from "@untitledui/icons";
+import ArrowOutwardIcon from "@mui/icons-material/ArrowOutward";
+import MenuBookIcon from "@mui/icons-material/MenuBook";
+import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
+import HistoryIcon from "@mui/icons-material/History";
+import EditIcon from "@mui/icons-material/Edit";
+import VisibilityIcon from "@mui/icons-material/Visibility";
+import TuneIcon from "@mui/icons-material/Tune";
+import AddIcon from "@mui/icons-material/Add";
+import RefreshIcon from "@mui/icons-material/Refresh";
+import SearchIcon from "@mui/icons-material/Search";
+import SendIcon from "@mui/icons-material/Send";
 
 import { Button } from "@/components/base/buttons/button";
 import { Card, EmptyState, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
@@ -59,21 +59,27 @@ export const Blogs = () => {
                 title="Blogs"
                 actions={
                     <Button color="primary" size="sm" onClick={() => setNewPost(true)}>
-                        <Plus className="size-4" data-icon /> New post
+                        <AddIcon className="size-4" data-icon /> New post
                     </Button>
                 }
             />
 
             <Card className="flex flex-wrap items-center gap-3 p-3">
-                <div className="relative min-w-[220px] flex-1">
-                    <SearchLg className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-fg-quaternary" />
-                    <input
-                        value={search}
-                        onChange={(event) => setSearch(event.target.value)}
-                        placeholder="Search titles, summaries and tags…"
-                        className="h-9 w-full rounded-lg border border-secondary bg-primary py-2 pl-9 pr-3 text-sm text-primary shadow-xs outline-none placeholder:text-placeholder focus:border-brand focus:ring-4 focus:ring-brand/10"
-                    />
-                </div>
+                <TextField
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Search posts"
+                    sx={{ flex: 1, minWidth: 220 }}
+                    slotProps={{
+                        input: {
+                            startAdornment: (
+                                <InputAdornment position="start">
+                                    <SearchIcon fontSize="small" />
+                                </InputAdornment>
+                            ),
+                        },
+                    }}
+                />
                 <div className="flex flex-wrap items-center gap-1 rounded-lg border border-secondary bg-secondary/60 p-1">
                     {FILTERS.map((option) => (
                         <button
@@ -90,7 +96,7 @@ export const Blogs = () => {
                     ))}
                 </div>
                 <Button color="secondary" size="sm" onClick={load}>
-                    <RefreshCw03 className="size-4" data-icon /> Refresh
+                    <RefreshIcon className="size-4" data-icon /> Refresh
                 </Button>
             </Card>
 
@@ -103,11 +109,11 @@ export const Blogs = () => {
             ) : grouped.length === 0 ? (
                 <Card>
                     <EmptyState
-                        icon={<BookOpen01 className="size-5" />}
+                        icon={<MenuBookIcon className="size-5" />}
                         title="No posts match this view"
                         action={
                             <Button color="primary" size="sm" onClick={() => setNewPost(true)}>
-                                <Plus className="size-4" data-icon /> Create post
+                                <AddIcon className="size-4" data-icon /> Create post
                             </Button>
                         }
                     />
@@ -125,10 +131,10 @@ export const Blogs = () => {
                                         </span>
                                         <div className="flex items-center gap-3 text-xs font-medium text-white/90">
                                             <span className="inline-flex items-center gap-1">
-                                                <Eye className="size-3.5" /> {formatNumber(featured.views)} views
+                                                <VisibilityIcon className="size-3.5" /> {formatNumber(featured.views)} views
                                             </span>
                                             <span className="inline-flex items-center gap-1">
-                                                <Calendar className="size-3.5" /> {formatDate(featured.published_at)}
+                                                <CalendarMonthIcon className="size-3.5" /> {formatDate(featured.published_at)}
                                             </span>
                                         </div>
                                     </div>
@@ -138,7 +144,7 @@ export const Blogs = () => {
                                         <StatusPill status={featured.status} />
                                         {featured.unpublish_at ? (
                                             <span className="inline-flex items-center gap-1 rounded-full bg-brand-primary_alt px-2 py-0.5 text-xs font-semibold text-brand-secondary">
-                                                <ClockRewind className="size-3" /> {featured.days_left}d to recycle
+                                                <HistoryIcon className="size-3" /> {featured.days_left}d to recycle
                                             </span>
                                         ) : null}
                                     </div>
@@ -146,10 +152,10 @@ export const Blogs = () => {
                                     <p className="text-sm leading-6 text-tertiary">{featured.excerpt || featured.content.slice(0, 160)}</p>
                                     <div className="flex flex-wrap items-center gap-2 pt-1">
                                         <Button size="sm" color="primary" onClick={() => navigate(`/my-blogs?focus=${featured.id}`)}>
-                                            Open in My Blogs <ArrowUpRight className="size-4" data-icon />
+                                            Open in My Blogs <ArrowOutwardIcon className="size-4" data-icon />
                                         </Button>
                                         <Button size="sm" color="secondary" onClick={() => navigate(`/my-blogs?focus=${featured.id}`)}>
-                                            <Edit04 className="size-4" data-icon /> Edit
+                                            <EditIcon className="size-4" data-icon /> Edit
                                         </Button>
                                     </div>
                                 </div>
@@ -181,11 +187,11 @@ export const Blogs = () => {
                                     </div>
                                     <div className="mt-auto flex items-center justify-between pt-3 text-xs text-tertiary">
                                         <span className="inline-flex items-center gap-1">
-                                            <Eye className="size-3.5" /> {formatNumber(post.views)}
+                                            <VisibilityIcon className="size-3.5" /> {formatNumber(post.views)}
                                         </span>
                                         {post.status === "published" ? (
                                             <span className="inline-flex items-center gap-1 font-medium text-warning-700">
-                                                <ClockRewind className="size-3.5" /> {post.days_left}d left
+                                                <HistoryIcon className="size-3.5" /> {post.days_left}d left
                                             </span>
                                         ) : post.status === "recycled" ? (
                                             <span className="inline-flex items-center gap-1 text-warning-700">Recycled {relativeTime(post.recycled_at)}</span>
@@ -202,7 +208,7 @@ export const Blogs = () => {
 
             <div className="flex justify-end">
                 <Button size="sm" color="secondary" onClick={() => navigate("/settings?tab=recycle")}>
-                    <Sliders01 className="size-4" data-icon /> Recycle period
+                    <TuneIcon className="size-4" data-icon /> Recycle period
                 </Button>
             </div>
 

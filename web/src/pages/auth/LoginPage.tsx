@@ -1,10 +1,17 @@
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import CircularProgress from "@mui/material/CircularProgress";
+import IconButton from "@mui/material/IconButton";
+import InputAdornment from "@mui/material/InputAdornment";
+import Link from "@mui/material/Link";
+import TextField from "@mui/material/TextField";
+import Typography from "@mui/material/Typography";
+import VisibilityIcon from "@mui/icons-material/Visibility";
+import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlertCircle, CheckCircle, Eye, EyeOff, Lock01, Mail01 } from "@untitledui/icons";
 
-import { Button } from "@/components/base/buttons/button";
-import { Input } from "@/components/base/input/input";
-import { Label } from "@/components/base/input/label";
 import { BrandWordmark } from "@/components/app/Brand";
 import { useAuth } from "@/lib/auth";
 import { ApiError, api } from "@/lib/api";
@@ -39,10 +46,6 @@ export const LoginPage = () => {
     const [configured, setConfigured] = useState(true);
     const [diagnosis, setDiagnosis] = useState<string | null>(null);
 
-    /**
-     * Surfaces a setup problem before anyone types: missing Supabase keys, or a
-     * database the API cannot reach. /api/health names the failing piece.
-     */
     useEffect(() => {
         let active = true;
         const describe = (err: unknown) => (err instanceof ApiError ? describeServerProblem(err) : "The server is not responding.");
@@ -104,103 +107,82 @@ export const LoginPage = () => {
     };
 
     return (
-        <div className="flex min-h-dvh flex-col bg-secondary_alt">
-            <main className="flex flex-1 items-center justify-center px-4 py-10 sm:px-6">
-                <div className="w-full max-w-[400px]">
-                    <div className="flex justify-center">
+        <Box sx={{ minHeight: "100dvh", display: "flex", flexDirection: "column", bgcolor: "background.default" }}>
+            <Box sx={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", px: 2, py: 6 }}>
+                <Box sx={{ width: "100%", maxWidth: 400 }}>
+                    <Box sx={{ display: "flex", justifyContent: "center", mb: 5 }}>
                         <BrandWordmark className="text-[30px] sm:text-[34px]" />
-                    </div>
+                    </Box>
 
-                    <form onSubmit={handleSubmit} className="mt-10 space-y-4" noValidate>
-                        <div>
-                            <Label htmlFor="email">Email</Label>
-                            <Input
-                                id="email"
-                                name="email"
-                                type="email"
-                                placeholder="you@company.com"
-                                icon={Mail01}
-                                autoComplete="email"
-                                value={email}
-                                onChange={(value) => setEmail(value)}
-                                isRequired
-                                className="mt-1.5"
+                    <Box component="form" onSubmit={handleSubmit} noValidate sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                        <TextField
+                            id="email"
+                            label="Email"
+                            type="email"
+                            autoComplete="email"
+                            placeholder="you@company.com"
+                            value={email}
+                            onChange={(event) => setEmail(event.target.value)}
+                            required
+                        />
+
+                        <Box>
+                            <TextField
+                                id="password"
+                                label="Password"
+                                type={showPassword ? "text" : "password"}
+                                autoComplete="current-password"
+                                value={password}
+                                onChange={(event) => setPassword(event.target.value)}
+                                required
+                                slotProps={{
+                                    input: {
+                                        endAdornment: (
+                                            <InputAdornment position="end">
+                                                <IconButton
+                                                    size="small"
+                                                    edge="end"
+                                                    aria-label={showPassword ? "Hide password" : "Show password"}
+                                                    onClick={() => setShowPassword((value) => !value)}
+                                                >
+                                                    {showPassword ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
+                                                </IconButton>
+                                            </InputAdornment>
+                                        ),
+                                    },
+                                }}
                             />
-                        </div>
-
-                        <div>
-                            <div className="flex items-center justify-between">
-                                <Label htmlFor="password">Password</Label>
-                                <button
-                                    type="button"
-                                    onClick={handleForgotPassword}
-                                    disabled={sendingReset}
-                                    className="text-xs font-semibold text-brand-secondary hover:text-brand-secondary_hover disabled:opacity-60"
-                                >
+                            <Box sx={{ display: "flex", justifyContent: "flex-end", mt: 0.5 }}>
+                                <Link component="button" type="button" variant="caption" onClick={handleForgotPassword} disabled={sendingReset} underline="hover">
                                     {sendingReset ? "Sending…" : "Forgot password?"}
-                                </button>
-                            </div>
-                            <div className="relative mt-1.5">
-                                <Input
-                                    id="password"
-                                    name="password"
-                                    type={showPassword ? "text" : "password"}
-                                    placeholder="••••••••••"
-                                    icon={Lock01}
-                                    autoComplete="current-password"
-                                    value={password}
-                                    onChange={(value) => setPassword(value)}
-                                    isRequired
-                                />
-                                <button
-                                    type="button"
-                                    aria-label={showPassword ? "Hide password" : "Show password"}
-                                    onClick={() => setShowPassword((value) => !value)}
-                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-fg-quaternary transition hover:bg-primary_hover hover:text-fg-secondary"
-                                >
-                                    {showPassword ? <EyeOff className="size-4.5" /> : <Eye className="size-4.5" />}
-                                </button>
-                            </div>
-                        </div>
+                                </Link>
+                            </Box>
+                        </Box>
 
-                        {!configured ? (
-                            <div className="flex items-start gap-2 rounded-lg border border-warning-200 bg-warning-50 p-3 text-sm text-warning-700">
-                                <AlertCircle className="mt-0.5 size-4 shrink-0" />
-                                <span>Sign-in is not available yet — this workspace is still being connected to Supabase Auth.</span>
-                            </div>
-                        ) : null}
-
-                        {notice ? (
-                            <div role="status" className="flex items-start gap-2 rounded-lg border border-success-200 bg-success-50 p-3 text-sm text-success-700">
-                                <CheckCircle className="mt-0.5 size-4 shrink-0" />
-                                <span>{notice}</span>
-                            </div>
-                        ) : null}
-
-                        {error ? (
-                            <div role="alert" className="flex items-start gap-2 rounded-lg border border-error-200 bg-error-50 p-3 text-sm text-error-700">
-                                <AlertCircle className="mt-0.5 size-4 shrink-0" />
-                                <span>{error}</span>
-                            </div>
-                        ) : null}
-
+                        {!configured ? <Alert severity="warning">Sign-in is not available yet — this workspace is still being connected to Supabase Auth.</Alert> : null}
+                        {notice ? <Alert severity="success">{notice}</Alert> : null}
+                        {error ? <Alert severity="error">{error}</Alert> : null}
                         {diagnosis ? (
-                            <div role="status" className="rounded-lg border border-warning-200 bg-warning-50 p-3 text-xs leading-5 text-warning-700">
-                                <p className="font-semibold">Database unreachable</p>
-                                <p className="mt-0.5 break-words font-mono">{diagnosis}</p>
-                            </div>
+                            <Alert severity="warning" icon={false}>
+                                <Typography variant="caption" sx={{ fontWeight: 600, display: "block" }}>
+                                    Database unreachable
+                                </Typography>
+                                <Typography variant="caption" component="p" sx={{ fontFamily: "monospace", wordBreak: "break-word" }}>
+                                    {diagnosis}
+                                </Typography>
+                            </Alert>
                         ) : null}
 
-                        <Button type="submit" size="lg" color="primary" className="w-full" isLoading={submitting} isDisabled={!canSubmit && !submitting}>
-                            Sign in
+                        <Button type="submit" variant="contained" size="large" disabled={!canSubmit} sx={{ mt: 1 }}>
+                            {submitting ? <CircularProgress size={18} color="inherit" /> : "Sign in"}
                         </Button>
-                    </form>
-                </div>
-            </main>
+                    </Box>
+                </Box>
+            </Box>
 
-            <footer className="px-4 pb-6 text-center text-[11px] uppercase tracking-[0.14em] text-quaternary">
+            <Typography variant="caption" color="text.secondary" align="center" sx={{ pb: 3, letterSpacing: "0.12em", textTransform: "uppercase" }}>
                 Invitation only
-            </footer>
-        </div>
+            </Typography>
+        </Box>
     );
 };

@@ -106,31 +106,3 @@ export const Meter = ({
     </div>
 );
 
-const PLATFORM_LOOK: Record<string, { tone: Tone; initials: string }> = {
-    WordPress: { tone: "blue", initials: "W" },
-    Medium: { tone: "gray", initials: "M" },
-    "Dev.to": { tone: "indigo", initials: "D" },
-    LinkedIn: { tone: "blue", initials: "in" },
-    Ghost: { tone: "purple" as Tone, initials: "G" },
-    Hashnode: { tone: "indigo", initials: "H" },
-    Blogger: { tone: "orange", initials: "B" },
-    Notion: { tone: "gray", initials: "N" },
-    Substack: { tone: "orange", initials: "S" },
-};
-
-export const PlatformBadge = ({ platform, size = "md" }: { platform: string; size?: "sm" | "md" }) => {
-    const look = PLATFORM_LOOK[platform] ?? { tone: "brand" as Tone, initials: platform.slice(0, 2) };
-    const t = tones[look.tone] ?? tones.brand;
-    return (
-        <span
-            className={cx(
-                "inline-flex items-center justify-center rounded-lg font-semibold shadow-xs",
-                t.icon,
-                size === "sm" ? "size-7 text-xs" : "size-10 text-sm",
-            )}
-            title={platform}
-        >
-            {look.initials}
-        </span>
-    );
-};

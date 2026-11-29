@@ -9,7 +9,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.1",
     "@internationalized/date": "^3.8.0",
+    "@mui/icons-material": "^9.6.0",
+    "@mui/material": "^9.6.0",
     "@react-aria/utils": "^3.29.0",
     "@react-stately/utils": "^3.10.6",
     "@untitledui/icons": "^0.0.23",

@@ -1,72 +1,36 @@
-"use client";
+import { type ReactNode, type Ref } from "react";
 
-import type { ReactNode, Ref } from "react";
-import { HelpCircle } from "@untitledui/icons";
-import type { LabelProps as AriaLabelProps } from "react-aria-components";
-import { Label as AriaLabel } from "react-aria-components";
-import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
-import { cx } from "@/utils/cx";
-
-interface LabelProps extends AriaLabelProps {
-    /** The label text, rendered before the required asterisk and the tooltip trigger. */
+interface LabelProps {
     children: ReactNode;
-    /** Whether the required asterisk is tinted with the error color. When left undefined, it follows the invalid state of the surrounding field instead. */
-    isInvalid?: boolean;
-    /** Whether the required asterisk is shown. When left undefined, it appears only if the surrounding field is marked required. */
+    htmlFor?: string;
+    id?: string;
+    /** Renders the required asterisk. */
     isRequired?: boolean;
-    /** Title text for a help tooltip. Setting it renders a help icon after the label that stays interactive even when the field is disabled. */
+    isInvalid?: boolean;
+    /** Kept for API compatibility; the MUI label shows the text only. */
     tooltip?: string;
-    /** Supporting text shown under the tooltip title. Only rendered when `tooltip` is set. */
     tooltipDescription?: string;
-    /** Ref to the underlying label element. */
+    className?: string;
     ref?: Ref<HTMLLabelElement>;
+    onPress?: never;
 }
 
-export const Label = ({ isInvalid, isRequired, tooltip, tooltipDescription, className, ...props }: LabelProps) => {
-    return (
-        <AriaLabel
-            // Used for conditionally hiding/showing the label element via CSS:
-            // <Input label="Visible only on mobile" className="lg:**:data-label:hidden" />
-            // or
-            // <Input label="Visible only on mobile" className="lg:label:hidden" />
-            data-label="true"
-            {...props}
-            className={cx("flex cursor-default items-center gap-0.5 text-sm font-medium text-secondary", className)}
-        >
-            {props.children}
-
-            <span
-                className={cx(
-                    "hidden text-brand-tertiary",
-                    isRequired && "block",
-                    typeof isRequired === "undefined" && "group-required:block",
-
-                    isInvalid && "text-error-primary",
-                    typeof isInvalid === "undefined" && "group-invalid:text-error-primary",
-                )}
-            >
-                *
-            </span>
-
-            {tooltip && (
-                <Tooltip title={tooltip} description={tooltipDescription} placement="top">
-                    <TooltipTrigger
-                        // Fields like Select and ComboBox pass their trigger props (id, aria-haspopup, onPress)
-                        // to every button inside them. `slot={null}` opts out, so the help icon doesn't become
-                        // a second dropdown trigger.
-                        slot={null}
-                        // `TooltipTrigger` inherits the disabled state from the parent form field
-                        // but we don't that. We want the tooltip be enabled even if the parent
-                        // field is disabled.
-                        isDisabled={false}
-                        className="cursor-pointer text-fg-quaternary transition duration-200 hover:text-fg-quaternary_hover focus:text-fg-quaternary_hover"
-                    >
-                        <HelpCircle className="size-4" />
-                    </TooltipTrigger>
-                </Tooltip>
-            )}
-        </AriaLabel>
-    );
-};
-
-Label.displayName = "Label";
+/**
+ * MUI-consistent field label: a plain <label> using the theme's caption colour and
+ * weight, so it lines up with MUI form controls.
+ */
+export const Label = ({ children, htmlFor, id, isRequired, isInvalid, className, ref }: LabelProps) => (
+    <label
+        ref={ref}
+        id={id}
+        htmlFor={htmlFor}
+        className={[
+            "mb-1.5 flex items-center gap-0.5 text-[13px] font-medium",
+            isInvalid ? "text-[#b42318]" : "text-[#344054]",
+            className ?? "",
+        ].join(" ")}
+    >
+        {children}
+        {isRequired ? <span className="text-[#7f56d9]">*</span> : null}
+    </label>
+);

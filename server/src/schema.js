@@ -127,12 +127,41 @@ export async function ensureSchema() {
         CREATE TABLE IF NOT EXISTS linked_applications (
             id           TEXT PRIMARY KEY,
             user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            platform     TEXT NOT NULL,
-            account      TEXT NOT NULL,
+            name         TEXT NOT NULL,
+            url          TEXT NOT NULL,
+            api_key_hash TEXT NOT NULL,
+            api_key_hint TEXT NOT NULL DEFAULT '',
             status       TEXT NOT NULL DEFAULT 'connected',
             auto_publish INTEGER NOT NULL DEFAULT 1,
             created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
         )`);
+
+    // An application is configured by name, URL and API key. Older installs stored
+    // a free-form `platform` and `account`; those become name and url so the rows
+    // stay usable.
+    await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS name TEXT`);
+    await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS url TEXT`);
+    await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS api_key_hash TEXT`);
+    await optional(`ALTER TABLE linked_applications ADD COLUMN IF NOT EXISTS api_key_hint TEXT NOT NULL DEFAULT ''`);
+    await optional(`
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM information_schema.columns
+                       WHERE table_schema = 'public' AND table_name = 'linked_applications' AND column_name = 'platform') THEN
+                UPDATE linked_applications SET name = platform WHERE name IS NULL;
+                UPDATE linked_applications SET url = COALESCE(NULLIF(account, ''), 'https://example.com') WHERE url IS NULL;
+            END IF;
+            UPDATE linked_applications SET name = 'Application' WHERE name IS NULL;
+            UPDATE linked_applications SET url = 'https://example.com' WHERE url IS NULL;
+            UPDATE linked_applications SET api_key_hash = '' WHERE api_key_hash IS NULL;
+        END $$`);
+    await optional(`ALTER TABLE linked_applications ALTER COLUMN name SET NOT NULL`);
+    await optional(`ALTER TABLE linked_applications ALTER COLUMN url SET NOT NULL`);
+    await optional(`ALTER TABLE linked_applications ALTER COLUMN api_key_hash SET NOT NULL`);
+    // The old free-form columns are block NOT NULL; drop them now that their data
+    // has been carried into `name` and `url`.
+    await optional(`ALTER TABLE linked_applications DROP COLUMN IF EXISTS platform`);
+    await optional(`ALTER TABLE linked_applications DROP COLUMN IF EXISTS account`);
 
     await optional(`
         CREATE TABLE IF NOT EXISTS posts (

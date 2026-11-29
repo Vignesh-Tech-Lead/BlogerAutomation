@@ -1,9 +1,14 @@
+import CardBase from "@mui/material/Card";
+import Chip from "@mui/material/Chip";
+import Typography from "@mui/material/Typography";
 import { type ReactNode } from "react";
 import { cx } from "@/utils/cx";
 
-/** Surface used everywhere in the app: white card, soft border, gentle shadow. */
+/** Surface used everywhere in the app: an outlined MUI card with no shadow. */
 export const Card = ({ className, children }: { className?: string; children: ReactNode }) => (
-    <div className={cx("card-soft rounded-2xl border border-secondary bg-primary", className)}>{children}</div>
+    <CardBase variant="outlined" className={className}>
+        {children}
+    </CardBase>
 );
 
 export const CardHeader = ({
@@ -17,10 +22,16 @@ export const CardHeader = ({
     action?: ReactNode;
     className?: string;
 }) => (
-    <div className={cx("flex items-start justify-between gap-4 border-b border-secondary px-5 py-4", className)}>
+    <div className={cx("flex items-start justify-between gap-4 border-b border-[#e4e7ec] px-5 py-4", className)}>
         <div className="min-w-0">
-            <h3 className="text-md font-semibold text-primary">{title}</h3>
-            {subtitle ? <p className="mt-0.5 text-sm text-tertiary">{subtitle}</p> : null}
+            <Typography variant="subtitle1" sx={{ fontWeight: 600 }} component="h3">
+                {title}
+            </Typography>
+            {subtitle ? (
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
+                    {subtitle}
+                </Typography>
+            ) : null}
         </div>
         {action ? <div className="shrink-0">{action}</div> : null}
     </div>
@@ -74,55 +85,49 @@ export const PageHeader = ({
 }) => (
     <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-            {eyebrow ? <p className="text-sm font-semibold text-brand-secondary">{eyebrow}</p> : null}
-            <h1 className="mt-1 text-display-xs font-semibold tracking-[-0.02em] text-primary">{title}</h1>
-            {description ? <p className="mt-1.5 max-w-2xl text-md text-tertiary">{description}</p> : null}
+            {eyebrow ? (
+                <Typography variant="overline" color="primary" sx={{ fontWeight: 600 }}>
+                    {eyebrow}
+                </Typography>
+            ) : null}
+            <Typography variant="h1" component="h1">
+                {title}
+            </Typography>
+            {description ? (
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, maxWidth: 640 }}>
+                    {description}
+                </Typography>
+            ) : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
 );
 
 export const StatusPill = ({ status, className }: { status: string; className?: string }) => {
-    const map: Record<string, string> = {
-        published: "bg-success-50 text-success-700 ring-success-200",
-        draft: "bg-gray-100 text-gray-700 ring-gray-200",
-        scheduled: "bg-blue-light-50 text-blue-light-700 ring-blue-light-200",
-        recycled: "bg-warning-50 text-warning-700 ring-warning-200",
-        connected: "bg-success-50 text-success-700 ring-success-200",
-        attention: "bg-warning-50 text-warning-700 ring-warning-200",
-        disconnected: "bg-gray-100 text-gray-600 ring-gray-200",
-        active: "bg-success-50 text-success-700 ring-success-200",
-        rotating: "bg-warning-50 text-warning-700 ring-warning-200",
-        expired: "bg-error-50 text-error-700 ring-error-200",
-        revoked: "bg-gray-100 text-gray-600 ring-gray-200",
-        pending: "bg-warning-50 text-warning-700 ring-warning-200",
-        accepted: "bg-success-50 text-success-700 ring-success-200",
-    };
-    const dots: Record<string, string> = {
-        published: "bg-success-500",
-        draft: "bg-gray-400",
-        scheduled: "bg-blue-light-500",
-        recycled: "bg-warning-500",
-        connected: "bg-success-500",
-        attention: "bg-warning-500",
-        disconnected: "bg-gray-400",
-        active: "bg-success-500",
-        rotating: "bg-warning-500",
-        expired: "bg-error-500",
-        revoked: "bg-gray-400",
-        pending: "bg-warning-500",
-        accepted: "bg-success-500",
+    const tone: Record<string, "success" | "default" | "info" | "warning" | "error"> = {
+        published: "success",
+        draft: "default",
+        scheduled: "info",
+        recycled: "warning",
+        connected: "success",
+        attention: "warning",
+        disconnected: "default",
+        active: "success",
+        rotating: "warning",
+        expired: "error",
+        revoked: "default",
+        pending: "warning",
+        accepted: "success",
     };
     return (
-        <span
-            className={cx(
-                "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ring-1 ring-inset",
-                map[status] ?? "bg-gray-100 text-gray-700 ring-gray-200",
-                className,
-            )}
-        >
-            <span className={cx("size-1.5 rounded-full", dots[status] ?? "bg-gray-400")} />
-            {status}
-        </span>
+        <Chip
+            size="small"
+            variant="outlined"
+            color={tone[status] ?? "default"}
+            label={status}
+            className={cx("capitalize", className)}
+            sx={{ textTransform: "capitalize" }}
+        />
     );
 };
+

@@ -1,12 +1,30 @@
-import { useEffect, useRef, useState } from "react";
+import AppBar from "@mui/material/AppBar";
+import Avatar from "@mui/material/Avatar";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Container from "@mui/material/Container";
+import Divider from "@mui/material/Divider";
+import IconButton from "@mui/material/IconButton";
+import InputAdornment from "@mui/material/InputAdornment";
+import ListItemIcon from "@mui/material/ListItemIcon";
+import ListItemText from "@mui/material/ListItemText";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
+import TextField from "@mui/material/TextField";
+import Toolbar from "@mui/material/Toolbar";
+import Typography from "@mui/material/Typography";
+import AddIcon from "@mui/icons-material/Add";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import LogoutIcon from "@mui/icons-material/Logout";
+import MenuIcon from "@mui/icons-material/Menu";
+import PersonIcon from "@mui/icons-material/Person";
+import SearchIcon from "@mui/icons-material/Search";
+import SettingsIcon from "@mui/icons-material/Settings";
+import { useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { ChevronDown, Menu01, Plus, SearchLg, X as CloseIcon } from "@untitledui/icons";
 
 import { BrandWordmark } from "@/components/app/Brand";
-import { Avatar } from "@/components/base/avatar/avatar";
-import { Button } from "@/components/base/buttons/button";
 import { useAuth } from "@/lib/auth";
-import { cx } from "@/utils/cx";
 import { NewPostModal } from "@/pages/app/NewPostModal";
 
 const NAV = [
@@ -29,185 +47,224 @@ export const AppShell = () => {
     const { user, logout } = useAuth();
     const navigate = useNavigate();
     const location = useLocation();
-    const [menuOpen, setMenuOpen] = useState(false);
+    const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
     const [mobileOpen, setMobileOpen] = useState(false);
     const [newPostOpen, setNewPostOpen] = useState(false);
-    const menuRef = useRef<HTMLDivElement>(null);
-
-    useEffect(() => {
-        const onClick = (event: MouseEvent) => {
-            if (menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuOpen(false);
-        };
-        document.addEventListener("mousedown", onClick);
-        return () => document.removeEventListener("mousedown", onClick);
-    }, []);
-
-    useEffect(() => {
-        setMobileOpen(false);
-        setMenuOpen(false);
-    }, [location.pathname]);
+    const [search, setSearch] = useState("");
 
     const active = NAV.find((item) => location.pathname.startsWith(item.to));
 
+    const runSearch = () => {
+        navigate(`/blogs?search=${encodeURIComponent(search.trim())}`);
+    };
+
     return (
-        <div className="flex min-h-dvh flex-col bg-secondary_alt">
-            {/* ---- Top navigation ---- */}
-            <header className="sticky top-0 z-30 border-b border-secondary bg-primary/85 backdrop-blur-xl">
-                <div className="mx-auto flex h-16 w-full max-w-[1440px] items-center gap-3 px-4 sm:px-6 lg:px-8">
-                    <button type="button" onClick={() => navigate("/dashboard")} className="rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-brand">
-                        <BrandWordmark className="text-[19px] sm:text-[21px]" />
-                    </button>
-
-                    <div className="ml-auto flex items-center gap-2">
-                        <div className="relative hidden md:block">
-                            <SearchLg className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-fg-quaternary" />
-                            <input
-                                type="search"
-                                placeholder="Search posts, apps…"
-                                onKeyDown={(event) => {
-                                    if (event.key === "Enter") {
-                                        const value = (event.target as HTMLInputElement).value.trim();
-                                        navigate(`/blogs?search=${encodeURIComponent(value)}`);
-                                    }
-                                }}
-                                className="h-9 w-56 rounded-lg border border-secondary bg-primary py-2 pl-9 pr-3 text-sm text-primary shadow-xs outline-none transition placeholder:text-placeholder focus:border-brand focus:ring-4 focus:ring-brand/10 xl:w-64"
-                            />
-                        </div>
-
-                        <Button size="sm" color="primary" onClick={() => setNewPostOpen(true)} className="hidden sm:inline-flex">
-                            <Plus className="size-4" data-icon /> New post
-                        </Button>
-
-                        <div className="relative" ref={menuRef}>
-                            <button
-                                type="button"
-                                onClick={() => setMenuOpen((open) => !open)}
-                                className="flex items-center gap-2 rounded-lg border border-secondary bg-primary p-1 pr-2 shadow-xs transition hover:bg-primary_hover"
-                            >
-                                <Avatar size="sm" initials={initialsOf(user?.name || "BF")} className="bg-brand-solid text-white" />
-                                <span className="hidden text-left sm:block">
-                                    <span className="block text-xs font-semibold leading-4 text-primary">{user?.name ?? "Account"}</span>
-                                    <span className="block text-[11px] leading-4 text-tertiary">{user?.email}</span>
-                                </span>
-                                <ChevronDown className="size-4 text-fg-quaternary" />
-                            </button>
-                            {menuOpen ? (
-                                <div className="absolute right-0 top-12 w-64 overflow-hidden rounded-xl border border-secondary bg-primary p-1.5 shadow-xl">
-                                    <div className="px-2.5 py-2">
-                                        <p className="text-sm font-semibold text-primary">{user?.name}</p>
-                                        <p className="text-xs text-tertiary">{user?.email}</p>
-                                    </div>
-                                    <div className="my-1 h-px bg-border-secondary" />
-                                    <button
-                                        type="button"
-                                        onClick={() => navigate("/settings?tab=account")}
-                                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-secondary hover:bg-primary_hover"
-                                    >
-                                        Account settings
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => navigate("/settings?tab=password")}
-                                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-secondary hover:bg-primary_hover"
-                                    >
-                                        Password policy
-                                    </button>
-                                    <div className="my-1 h-px bg-border-secondary" />
-                                    <button
-                                        type="button"
-                                        onClick={async () => {
-                                            await logout();
-                                            navigate("/login", { replace: true });
-                                        }}
-                                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-error-700 hover:bg-error-50"
-                                    >
-                                        Sign out
-                                    </button>
-                                </div>
-                            ) : null}
-                        </div>
-
-                    </div>
-                </div>
-
-            </header>
-
-            {/* ---- Plan bar: its own band, below the header, not inside it ---- */}
-            <div className="sticky top-16 z-20 border-b border-secondary bg-secondary_alt">
-                <div className="mx-auto flex w-full max-w-[1440px] items-center gap-1 px-4 sm:px-6 lg:px-8">
-                    <nav className="hidden items-center gap-1 lg:flex">
-                        {NAV.map((item) => (
-                            <NavLink
-                                key={item.to}
-                                to={item.to}
-                                className={({ isActive }) =>
-                                    cx(
-                                        "relative px-3 py-2.5 text-[13px] font-semibold uppercase tracking-[0.06em] transition",
-                                        isActive ? "text-primary" : "text-tertiary hover:text-secondary",
-                                    )
-                                }
-                            >
-                                {({ isActive }) => (
-                                    <>
-                                        {item.label}
-                                        {isActive ? <span className="absolute inset-x-2 bottom-0 h-0.5 bg-brand-solid" /> : null}
-                                    </>
-                                )}
-                            </NavLink>
-                        ))}
-                    </nav>
-
-                    <div className="flex w-full items-center justify-between py-2 lg:hidden">
-                        <span className="text-[13px] font-semibold uppercase tracking-[0.06em] text-primary">{active?.label ?? "Workspace"}</span>
-                        <button
+        <Box sx={{ minHeight: "100dvh", display: "flex", flexDirection: "column", bgcolor: "background.default" }}>
+            {/* ---- Header: wordmark + actions only ---- */}
+            <AppBar position="sticky" sx={{ bgcolor: "background.paper", color: "text.primary" }}>
+                <Container maxWidth="xl" disableGutters>
+                    <Toolbar sx={{ gap: 2, minHeight: { xs: 56, sm: 64 } }}>
+                        <Box
+                            component="button"
                             type="button"
-                            aria-label="Open menu"
-                            onClick={() => setMobileOpen((open) => !open)}
-                            className="flex size-8 items-center justify-center rounded-md border border-secondary text-fg-secondary"
+                            onClick={() => navigate("/dashboard")}
+                            sx={{ bgcolor: "transparent", border: 0, cursor: "pointer", p: 0, display: "flex", alignItems: "center" }}
                         >
-                            {mobileOpen ? <CloseIcon className="size-4" /> : <Menu01 className="size-4" />}
-                        </button>
-                    </div>
-                </div>
+                            <BrandWordmark className="text-[19px] sm:text-[21px]" />
+                        </Box>
 
-                {mobileOpen ? (
-                    <div className="border-t border-secondary bg-primary px-4 py-3 lg:hidden">
-                        <div className="grid gap-0.5">
-                            {NAV.map((item) => (
-                                <NavLink
+                        <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 1 }}>
+                            <TextField
+                                placeholder="Search posts"
+                                value={search}
+                                onChange={(event) => setSearch(event.target.value)}
+                                onKeyDown={(event) => {
+                                    if (event.key === "Enter") runSearch();
+                                }}
+                                sx={{ display: { xs: "none", md: "block" }, width: { md: 200, lg: 250 } }}
+                                slotProps={{
+                                    input: {
+                                        startAdornment: (
+                                            <InputAdornment position="start">
+                                                <SearchIcon fontSize="small" />
+                                            </InputAdornment>
+                                        ),
+                                    },
+                                }}
+                            />
+
+                            <Button
+                                variant="contained"
+                                size="small"
+                                startIcon={<AddIcon />}
+                                onClick={() => setNewPostOpen(true)}
+                                sx={{ display: { xs: "none", sm: "inline-flex" } }}
+                            >
+                                New post
+                            </Button>
+
+                            <IconButton
+                                onClick={(event) => setMenuAnchor(event.currentTarget)}
+                                size="small"
+                                aria-label="Account menu"
+                                sx={{ gap: 0.5, borderRadius: 2, border: "1px solid", borderColor: "divider", px: 0.5, pr: 1 }}
+                            >
+                                <Avatar sx={{ width: 30, height: 30, bgcolor: "primary.main", fontSize: 13, fontWeight: 600 }}>
+                                    {initialsOf(user?.name || "BF")}
+                                </Avatar>
+                                <ExpandMoreIcon fontSize="small" sx={{ color: "text.disabled" }} />
+                            </IconButton>
+
+                            <Menu
+                                anchorEl={menuAnchor}
+                                open={Boolean(menuAnchor)}
+                                onClose={() => setMenuAnchor(null)}
+                                anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+                                transformOrigin={{ vertical: "top", horizontal: "right" }}
+                                slotProps={{ paper: { sx: { width: 240, mt: 1 } } }}
+                            >
+                                <Box sx={{ px: 2, py: 1 }}>
+                                    <Typography variant="subtitle2" noWrap>
+                                        {user?.name}
+                                    </Typography>
+                                    <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block" }}>
+                                        {user?.email}
+                                    </Typography>
+                                </Box>
+                                <Divider />
+                                <MenuItem
+                                    onClick={() => {
+                                        setMenuAnchor(null);
+                                        navigate("/settings?tab=account");
+                                    }}
+                                >
+                                    <ListItemIcon>
+                                        <PersonIcon fontSize="small" />
+                                    </ListItemIcon>
+                                    <ListItemText>Account settings</ListItemText>
+                                </MenuItem>
+                                <MenuItem
+                                    onClick={() => {
+                                        setMenuAnchor(null);
+                                        navigate("/settings?tab=password");
+                                    }}
+                                >
+                                    <ListItemIcon>
+                                        <SettingsIcon fontSize="small" />
+                                    </ListItemIcon>
+                                    <ListItemText>Password policy</ListItemText>
+                                </MenuItem>
+                                <Divider />
+                                <MenuItem
+                                    onClick={async () => {
+                                        setMenuAnchor(null);
+                                        await logout();
+                                        navigate("/login", { replace: true });
+                                    }}
+                                    sx={{ color: "error.main" }}
+                                >
+                                    <ListItemIcon>
+                                        <LogoutIcon fontSize="small" color="error" />
+                                    </ListItemIcon>
+                                    <ListItemText>Sign out</ListItemText>
+                                </MenuItem>
+                            </Menu>
+                        </Box>
+                    </Toolbar>
+                </Container>
+            </AppBar>
+
+            {/* ---- Plan bar: its own band below the header ---- */}
+            <Box
+                sx={{
+                    position: "sticky",
+                    top: { xs: 56, sm: 64 },
+                    zIndex: (t) => t.zIndex.appBar - 1,
+                    bgcolor: "background.paper",
+                    borderBottom: "1px solid",
+                    borderColor: "divider",
+                }}
+            >
+                <Container maxWidth="xl" disableGutters>
+                    <Box sx={{ display: { xs: "none", lg: "flex" }, gap: 0.5, px: 3 }}>
+                        {NAV.map((item) => {
+                            const isActive = location.pathname.startsWith(item.to);
+                            return (
+                                <Button
                                     key={item.to}
+                                    component={NavLink}
                                     to={item.to}
-                                    className={({ isActive }) =>
-                                        cx(
-                                            "rounded-md px-3 py-2.5 text-sm font-semibold",
-                                            isActive ? "bg-secondary text-primary" : "text-secondary hover:bg-primary_hover",
-                                        )
-                                    }
+                                    disableRipple
+                                    sx={{
+                                        px: 1.5,
+                                        py: 1.25,
+                                        minHeight: 42,
+                                        borderRadius: 0,
+                                        color: isActive ? "text.primary" : "text.secondary",
+                                        borderBottom: "2px solid",
+                                        borderColor: isActive ? "primary.main" : "transparent",
+                                        fontSize: 13,
+                                        letterSpacing: "0.04em",
+                                        textTransform: "uppercase",
+                                        "&:hover": { borderBottomColor: isActive ? "primary.main" : "divider" },
+                                    }}
                                 >
                                     {item.label}
-                                </NavLink>
+                                </Button>
+                            );
+                        })}
+                    </Box>
+
+                    <Box sx={{ display: { xs: "flex", lg: "none" }, alignItems: "center", justifyContent: "space-between", px: 2, py: 1 }}>
+                        <Typography variant="overline" sx={{ fontWeight: 600, letterSpacing: "0.08em" }}>
+                            {active?.label ?? "Workspace"}
+                        </Typography>
+                        <IconButton size="small" onClick={() => setMobileOpen((open) => !open)} aria-label="Open menu">
+                            <MenuIcon fontSize="small" />
+                        </IconButton>
+                    </Box>
+
+                    {mobileOpen ? (
+                        <Box sx={{ display: { xs: "block", lg: "none" }, borderTop: "1px solid", borderColor: "divider", px: 2, pb: 2 }}>
+                            {NAV.map((item) => (
+                                <Button
+                                    key={item.to}
+                                    component={NavLink}
+                                    to={item.to}
+                                    fullWidth
+                                    onClick={() => setMobileOpen(false)}
+                                    sx={{
+                                        justifyContent: "flex-start",
+                                        color: location.pathname.startsWith(item.to) ? "text.primary" : "text.secondary",
+                                        bgcolor: location.pathname.startsWith(item.to) ? "action.hover" : "transparent",
+                                        mb: 0.5,
+                                    }}
+                                >
+                                    {item.label}
+                                </Button>
                             ))}
-                        </div>
-                        <Button size="md" color="primary" className="mt-3 w-full" onClick={() => setNewPostOpen(true)}>
-                            <Plus className="size-4" data-icon /> New post
-                        </Button>
-                    </div>
-                ) : null}
-            </div>
+                            <Button variant="contained" fullWidth startIcon={<AddIcon />} sx={{ mt: 1 }} onClick={() => setNewPostOpen(true)}>
+                                New post
+                            </Button>
+                        </Box>
+                    ) : null}
+                </Container>
+            </Box>
 
-
-            <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+            <Container maxWidth="xl" component="main" sx={{ flex: 1, py: { xs: 3, lg: 4 } }}>
                 <Outlet />
-            </main>
+            </Container>
 
-            <footer className="border-t border-secondary bg-primary">
-                <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-tertiary sm:px-6 lg:px-8">
-                    <p>© {new Date().getFullYear()} BlogFlow</p>
-                    <p className="font-logo text-[11px] tracking-[0.08em] text-quaternary">BlogFlow</p>
-                </div>
-            </footer>
+            <Box component="footer" sx={{ borderTop: "1px solid", borderColor: "divider", bgcolor: "background.paper" }}>
+                <Container maxWidth="xl" sx={{ py: 2, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <Typography variant="caption" color="text.secondary">
+                        © {new Date().getFullYear()} BlogFlow
+                    </Typography>
+                    <BrandWordmark className="text-[11px]" />
+                </Container>
+            </Box>
 
             <NewPostModal isOpen={newPostOpen} onClose={() => setNewPostOpen(false)} />
-        </div>
+        </Box>
     );
 };

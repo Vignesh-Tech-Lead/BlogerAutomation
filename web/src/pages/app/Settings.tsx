@@ -1,30 +1,34 @@
+import Slider from "@mui/material/Slider";
+import Table from "@mui/material/Table";
+import TableBody from "@mui/material/TableBody";
+import TableCell from "@mui/material/TableCell";
+import TableHead from "@mui/material/TableHead";
+import TableRow from "@mui/material/TableRow";
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import {
-    AlertTriangle,
-    ArrowRight,
-    Calendar,
-    Check,
-    CheckCircle,
-    ClockRewind,
-    Copy01,
-    Eye,
-    EyeOff,
-    InfoCircle,
-    Key01,
-    Lock01,
-    Mail01,
-    RefreshCw03,
-    Server01,
-    Shield01,
-    ShieldTick,
-    Sliders01,
-    Trash01,
-    User01,
-    X,
-    Zap,
-} from "@untitledui/icons";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
+import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
+import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
+import CheckIcon from "@mui/icons-material/Check";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import HistoryIcon from "@mui/icons-material/History";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
+import VisibilityIcon from "@mui/icons-material/Visibility";
+import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
+import InfoIcon from "@mui/icons-material/Info";
+import VpnKeyIcon from "@mui/icons-material/VpnKey";
+import LockIcon from "@mui/icons-material/Lock";
+import MailIcon from "@mui/icons-material/Mail";
+import RefreshIcon from "@mui/icons-material/Refresh";
+import DnsIcon from "@mui/icons-material/Dns";
+import ShieldIcon from "@mui/icons-material/Shield";
+import VerifiedUserIcon from "@mui/icons-material/VerifiedUser";
+import TuneIcon from "@mui/icons-material/Tune";
+import DeleteIcon from "@mui/icons-material/Delete";
+import PersonIcon from "@mui/icons-material/Person";
+import CloseIcon from "@mui/icons-material/Close";
+import FlashOnIcon from "@mui/icons-material/FlashOn";
 
 import { Button } from "@/components/base/buttons/button";
 import { Checkbox } from "@/components/base/checkbox/checkbox";
@@ -41,11 +45,11 @@ import { cx } from "@/utils/cx";
 
 type Tab = "account" | "recycle" | "mcp" | "api";
 
-const TABS: { key: Tab; label: string; icon: typeof Shield01 }[] = [
-    { key: "account", label: "Account", icon: User01 },
-    { key: "recycle", label: "API recycle period", icon: ClockRewind },
-    { key: "mcp", label: "MCP servers", icon: Server01 },
-    { key: "api", label: "API keys", icon: Key01 },
+const TABS: { key: Tab; label: string; icon: typeof ShieldIcon }[] = [
+    { key: "account", label: "Account", icon: PersonIcon },
+    { key: "recycle", label: "API recycle period", icon: HistoryIcon },
+    { key: "mcp", label: "MCP servers", icon: DnsIcon },
+    { key: "api", label: "API keys", icon: VpnKeyIcon },
 ];
 
 export const Settings = () => {
@@ -174,7 +178,7 @@ const AccountTab = () => {
                     <div>
                         <Label htmlFor="profile-name">Full name</Label>
                         <div className="mt-1.5 flex gap-2">
-                            <Input id="profile-name" value={name} onChange={setName} icon={User01} className="flex-1" placeholder="Your name" />
+                            <Input id="profile-name" value={name} onChange={setName} icon={PersonIcon} className="flex-1" placeholder="Your name" />
                             <Button size="md" color="secondary" onClick={saveName} isLoading={savingName} isDisabled={name.trim() === user?.name}>
                                 Save
                             </Button>
@@ -198,7 +202,7 @@ const AccountTab = () => {
                     </div>
                 </div>
                 <div className="flex items-start gap-2 border-t border-secondary px-5 py-3 text-xs text-tertiary">
-                    <Lock01 className="mt-0.5 size-3.5 shrink-0" />
+                    <LockIcon className="mt-0.5 size-3.5 shrink-0" />
                     <span>
                         Your email and password are managed by Supabase Auth. Use “Forgot password?” on the sign-in page to reset the password.
                     </span>
@@ -223,7 +227,7 @@ const AccountTab = () => {
                             value={inviteEmail}
                             onChange={setInviteEmail}
                             placeholder="teammate@company.com"
-                            icon={Mail01}
+                            icon={MailIcon}
                             className="flex-1"
                         />
                         <Button size="md" color="primary" onClick={sendInvite} isLoading={inviting} isDisabled={!invitesEnabled || !inviteEmail.trim()}>
@@ -344,14 +348,13 @@ const RecycleTab = () => {
                                 />
                             </div>
                         </div>
-                        <input
-                            type="range"
+                        <Slider
                             min={1}
                             max={365}
                             value={settings.recycle_period_days}
-                            onChange={(event) => update({ recycle_period_days: Number(event.target.value) })}
-                            className="mt-4 h-2 w-full cursor-pointer appearance-none rounded-full bg-tertiary"
-                            style={{ accentColor: "#7f56d9" }}
+                            onChange={(_event, value) => update({ recycle_period_days: Number(value) })}
+                            aria-label="Recycle period"
+                            sx={{ mt: 2 }}
                         />
                         <div className="mt-3 flex flex-wrap gap-2">
                             {presets.map((preset) => (
@@ -393,20 +396,19 @@ const RecycleTab = () => {
                                 </div>
                                 <span className="rounded-lg bg-secondary px-2 py-1 text-xs font-semibold text-secondary">{settings.grace_period_days}d</span>
                             </div>
-                            <input
-                                type="range"
+                            <Slider
                                 min={0}
                                 max={14}
                                 value={settings.grace_period_days}
-                                onChange={(event) => update({ grace_period_days: Number(event.target.value) })}
-                                className="mt-3 h-1.5 w-full cursor-pointer appearance-none rounded-full bg-tertiary"
-                                style={{ accentColor: "#7f56d9" }}
+                                onChange={(_event, value) => update({ grace_period_days: Number(value) })}
+                                aria-label="Grace period"
+                                sx={{ mt: 2 }}
                             />
                         </div>
                     </div>
 
                     <div className="flex items-start gap-2 rounded-xl border border-blue-light-200 bg-blue-light-50 p-3 text-xs text-blue-light-700">
-                        <InfoCircle className="mt-0.5 size-4 shrink-0" />
+                        <InfoIcon className="mt-0.5 size-4 shrink-0" />
                         <p>
                             Saving a new period re-stamps every live post. Posts already past the new period are removed immediately by the next sweep
                             (runs every 60 seconds). Posts are never deleted — they move to <strong>My Blogs → Recycled</strong> and can be restored.
@@ -422,7 +424,7 @@ const RecycleTab = () => {
                                 Reset
                             </Button>
                             <Button size="sm" color="primary" onClick={save} isLoading={saving} isDisabled={!dirty}>
-                                <CheckCircle className="size-4" data-icon /> Save recycle period
+                                <CheckCircleIcon className="size-4" data-icon /> Save recycle period
                             </Button>
                         </div>
                     </div>
@@ -444,39 +446,39 @@ const RecycleTab = () => {
                     <p className="px-5 py-10 text-center text-sm text-tertiary">No published posts to schedule right now.</p>
                 ) : (
                     <div className="overflow-x-auto">
-                        <table className="w-full min-w-[520px] text-left text-sm">
-                            <thead>
-                                <tr className="border-b border-secondary text-xs uppercase tracking-wide text-quaternary">
-                                    <th className="px-5 py-2.5 font-medium">Post</th>
-                                    <th className="px-3 py-2.5 font-medium">Removal date</th>
-                                    <th className="px-3 py-2.5 font-medium">Days left</th>
-                                    <th className="px-5 py-2.5 font-medium">Status</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-border-secondary">
+                        <Table className="w-full min-w-[520px] text-left text-sm" size="small">
+                            <TableHead>
+                                <TableRow className="border-b border-secondary text-xs uppercase tracking-wide text-quaternary">
+                                    <TableCell component="th" className="font-medium" sx={{ px: 20.0, py: 10.0 }}>Post</TableCell>
+                                    <TableCell component="th" className="font-medium" sx={{ px: 12.0, py: 10.0 }}>Removal date</TableCell>
+                                    <TableCell component="th" className="font-medium" sx={{ px: 12.0, py: 10.0 }}>Days left</TableCell>
+                                    <TableCell component="th" className="font-medium" sx={{ px: 20.0, py: 10.0 }}>Status</TableCell>
+                                </TableRow>
+                            </TableHead>
+                            <TableBody className="divide-y divide-border-secondary">
                                 {schedule.slice(0, 8).map((post) => (
-                                    <tr key={post.id}>
-                                        <td className="max-w-[280px] truncate px-5 py-2.5 font-medium text-primary">{post.title}</td>
-                                        <td className="px-3 py-2.5 text-secondary">{formatDate(post.unpublish_at)}</td>
-                                        <td className="px-3 py-2.5">
+                                    <TableRow key={post.id}>
+                                        <TableCell className="max-w-[280px] truncate font-medium text-primary" sx={{ px: 20.0, py: 10.0 }}>{post.title}</TableCell>
+                                        <TableCell className="text-secondary" sx={{ px: 12.0, py: 10.0 }}>{formatDate(post.unpublish_at)}</TableCell>
+                                        <TableCell sx={{ px: 12.0, py: 10.0 }}>
                                             <div className="flex items-center gap-2">
                                                 <div className="w-20">
                                                     <Meter value={Math.min(100, (post.days_left / days) * 100 || 2)} tone={post.overdue ? "orange" : "brand"} height="h-1.5" />
                                                 </div>
                                                 <span className="text-xs text-tertiary">{post.days_left}d</span>
                                             </div>
-                                        </td>
-                                        <td className="px-5 py-2.5">
+                                        </TableCell>
+                                        <TableCell sx={{ px: 20.0, py: 10.0 }}>
                                             {post.overdue ? (
                                                 <span className="rounded-full bg-error-50 px-2 py-0.5 text-xs font-semibold text-error-700">Removed on next sweep</span>
                                             ) : (
                                                 <span className="rounded-full bg-success-50 px-2 py-0.5 text-xs font-semibold text-success-700">Live</span>
                                             )}
-                                        </td>
-                                    </tr>
+                                        </TableCell>
+                                    </TableRow>
                                 ))}
-                            </tbody>
-                        </table>
+                            </TableBody>
+                        </Table>
                     </div>
                 )}
             </Card>
@@ -527,7 +529,7 @@ const McpTab = () => {
                     subtitle=""
                     action={
                         <Button size="sm" color="primary" onClick={() => setOpen(true)}>
-                            <Zap className="size-4" data-icon /> Register server
+                            <FlashOnIcon className="size-4" data-icon /> Register server
                         </Button>
                     }
                 />
@@ -543,7 +545,7 @@ const McpTab = () => {
                         {servers.map((server) => (
                             <li key={server.id} className="flex flex-wrap items-center gap-3 px-5 py-4">
                                 <span className={cx("flex size-10 items-center justify-center rounded-lg", server.enabled ? tones.teal.icon : tones.gray.icon)}>
-                                    <Server01 className="size-5" />
+                                    <DnsIcon className="size-5" />
                                 </span>
                                 <div className="min-w-0 flex-1">
                                     <div className="flex items-center gap-2">
@@ -569,7 +571,7 @@ const McpTab = () => {
                                         className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-primary_hover hover:text-fg-secondary"
                                         title="Ping"
                                     >
-                                        <RefreshCw03 className="size-4" />
+                                        <RefreshIcon className="size-4" />
                                     </button>
                                     <Toggle
                                         size="sm"
@@ -590,7 +592,7 @@ const McpTab = () => {
                                         className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-error-50 hover:text-error-700"
                                         title="Remove"
                                     >
-                                        <Trash01 className="size-4" />
+                                        <DeleteIcon className="size-4" />
                                     </button>
                                 </div>
                             </li>
@@ -742,7 +744,7 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
                 <div className="flex flex-wrap items-center justify-between gap-4 p-5">
                     <div className="flex items-start gap-3">
                         <span className={cx("flex size-10 items-center justify-center rounded-lg", tones.brand.icon)}>
-                            <ClockRewind className="size-5" />
+                            <HistoryIcon className="size-5" />
                         </span>
                         <div>
                             <p className="text-sm font-semibold text-primary">API recycle period · {settings?.recycle_period_days ?? "–"} days</p>
@@ -750,7 +752,7 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
                         </div>
                     </div>
                     <Button size="sm" color="secondary" onClick={onRecycleTab}>
-                        <Sliders01 className="size-4" data-icon /> Change period
+                        <TuneIcon className="size-4" data-icon /> Change period
                     </Button>
                 </div>
             </Card>
@@ -761,7 +763,7 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
                     subtitle=""
                     action={
                         <Button size="sm" color="primary" onClick={() => setOpen(true)}>
-                            <Key01 className="size-4" data-icon /> Create key
+                            <VpnKeyIcon className="size-4" data-icon /> Create key
                         </Button>
                     }
                 />
@@ -782,7 +784,7 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
                                             key.state === "active" ? tones.green.icon : key.state === "rotating" ? tones.orange.icon : tones.gray.icon,
                                         )}
                                     >
-                                        <Key01 className="size-5" />
+                                        <VpnKeyIcon className="size-5" />
                                     </span>
                                     <div className="min-w-0 flex-1">
                                         <div className="flex flex-wrap items-center gap-2">
@@ -807,7 +809,7 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
                                             title="Rotate"
                                             className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-primary_hover hover:text-fg-secondary"
                                         >
-                                            <RefreshCw03 className="size-4" />
+                                            <RefreshIcon className="size-4" />
                                         </button>
                                         <button
                                             type="button"
@@ -815,7 +817,7 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
                                             title="Revoke"
                                             className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-error-50 hover:text-error-700"
                                         >
-                                            <Trash01 className="size-4" />
+                                            <DeleteIcon className="size-4" />
                                         </button>
                                     </div>
                                 </li>
@@ -830,7 +832,7 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
                     <div className="flex flex-wrap items-start justify-between gap-3 p-5">
                         <div className="min-w-0">
                             <p className="flex items-center gap-2 text-sm font-semibold text-success-700">
-                                <ShieldTick className="size-4" /> Copy your new secret now
+                                <VerifiedUserIcon className="size-4" /> Copy your new secret now
                             </p>
                             <p className="text-xs text-success-700/80">This is the only time the full key is shown.</p>
                             <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -838,19 +840,19 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
                                     {reveal ? secret : `${secret.slice(0, 16)}${"•".repeat(24)}`}
                                 </code>
                                 <button type="button" onClick={() => setReveal((value) => !value)} className="rounded-md p-1.5 text-success-700 hover:bg-white">
-                                    {reveal ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                                    {reveal ? <VisibilityOffIcon className="size-4" /> : <VisibilityIcon className="size-4" />}
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => copy(secret)}
                                     className="inline-flex items-center gap-1.5 rounded-md bg-white px-2 py-1 text-xs font-semibold text-success-700"
                                 >
-                                    <Copy01 className="size-3.5" /> {copied ? "Copied" : "Copy"}
+                                    <ContentCopyIcon className="size-3.5" /> {copied ? "Copied" : "Copy"}
                                 </button>
                             </div>
                         </div>
                         <button type="button" onClick={() => setSecret(null)} className="rounded-md p-1.5 text-success-700 hover:bg-white">
-                            <X className="size-4" />
+                            <CloseIcon className="size-4" />
                         </button>
                     </div>
                 </Card>
@@ -894,7 +896,7 @@ const ApiTab = ({ onRecycleTab }: { onRecycleTab: () => void }) => {
                         </div>
                     </div>
                     <div className="flex items-start gap-2 rounded-xl bg-warning-50 p-3 text-xs text-warning-700">
-                        <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                        <WarningAmberIcon className="mt-0.5 size-3.5 shrink-0" />
                         Keys are stored hashed.
                     </div>
                 </div>

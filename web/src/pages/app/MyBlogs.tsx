@@ -1,20 +1,22 @@
+import Box from "@mui/material/Box";
+import MenuItem from "@mui/material/MenuItem";
+import Stack from "@mui/material/Stack";
+import TextField from "@mui/material/TextField";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import {
-    ArrowUpRight,
-    BookOpen01,
-    Calendar,
-    Check,
-    ClockRewind,
-    Edit04,
-    Eye,
-    Plus,
-    RefreshCw03,
-    Send01,
-    Trash01,
-    User01,
-} from "@untitledui/icons";
+import ArrowOutwardIcon from "@mui/icons-material/ArrowOutward";
+import MenuBookIcon from "@mui/icons-material/MenuBook";
+import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
+import CheckIcon from "@mui/icons-material/Check";
+import HistoryIcon from "@mui/icons-material/History";
+import EditIcon from "@mui/icons-material/Edit";
+import VisibilityIcon from "@mui/icons-material/Visibility";
+import AddIcon from "@mui/icons-material/Add";
+import RefreshIcon from "@mui/icons-material/Refresh";
+import SendIcon from "@mui/icons-material/Send";
+import DeleteIcon from "@mui/icons-material/Delete";
+import PersonIcon from "@mui/icons-material/Person";
 
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
@@ -105,10 +107,10 @@ export const MyBlogs = () => {
                 actions={
                     <>
                         <Button color="secondary" size="sm" onClick={load}>
-                            <RefreshCw03 className="size-4" data-icon /> Refresh
+                            <RefreshIcon className="size-4" data-icon /> Refresh
                         </Button>
                         <Button color="primary" size="sm" onClick={() => setNewPost(true)}>
-                            <Plus className="size-4" data-icon /> New post
+                            <AddIcon className="size-4" data-icon /> New post
                         </Button>
                     </>
                 }
@@ -116,10 +118,10 @@ export const MyBlogs = () => {
 
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 {[
-                    { key: "published", label: "Published", tone: "success", icon: Send01 },
-                    { key: "scheduled", label: "Scheduled", tone: "blue", icon: Calendar },
-                    { key: "draft", label: "Drafts", tone: "gray", icon: Edit04 },
-                    { key: "recycled", label: "Recycled", tone: "warning", icon: ClockRewind },
+                    { key: "published", label: "Published", tone: "success", icon: SendIcon },
+                    { key: "scheduled", label: "Scheduled", tone: "blue", icon: CalendarMonthIcon },
+                    { key: "draft", label: "Drafts", tone: "gray", icon: EditIcon },
+                    { key: "recycled", label: "Recycled", tone: "warning", icon: HistoryIcon },
                 ].map((item) => {
                     const palette: Record<string, string> = {
                         success: "bg-[#ecfdf3] text-[#067647]",
@@ -181,11 +183,11 @@ export const MyBlogs = () => {
                     </div>
                 ) : filtered.length === 0 ? (
                     <EmptyState
-                        icon={<BookOpen01 className="size-5" />}
+                        icon={<MenuBookIcon className="size-5" />}
                         title="Nothing here yet"
                         action={
                             <Button size="sm" color="primary" onClick={() => setNewPost(true)}>
-                                <Plus className="size-4" data-icon /> New post
+                                <AddIcon className="size-4" data-icon /> New post
                             </Button>
                         }
                     />
@@ -207,7 +209,7 @@ export const MyBlogs = () => {
                                             <span>{post.word_count} words</span>
                                             <span className="size-1 rounded-full bg-gray-300" />
                                             <span className="inline-flex items-center gap-1">
-                                                <Eye className="size-3" /> {formatNumber(post.views)}
+                                                <VisibilityIcon className="size-3" /> {formatNumber(post.views)}
                                             </span>
                                             <span className="size-1 rounded-full bg-gray-300" />
                                             <span>Updated {relativeTime(post.updated_at)}</span>
@@ -231,7 +233,7 @@ export const MyBlogs = () => {
                                                 title="Publish now"
                                                 className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-success-50 hover:text-success-700"
                                             >
-                                                <Send01 className="size-4" />
+                                                <SendIcon className="size-4" />
                                             </button>
                                         ) : null}
                                         {post.status === "published" ? (
@@ -241,7 +243,7 @@ export const MyBlogs = () => {
                                                 title="Recycle now"
                                                 className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-warning-50 hover:text-warning-700"
                                             >
-                                                <ClockRewind className="size-4" />
+                                                <HistoryIcon className="size-4" />
                                             </button>
                                         ) : null}
                                         {post.status === "recycled" ? (
@@ -251,7 +253,7 @@ export const MyBlogs = () => {
                                                 title="Restore to drafts"
                                                 className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-blue-light-50 hover:text-blue-light-700"
                                             >
-                                                <RefreshCw03 className="size-4" />
+                                                <RefreshIcon className="size-4" />
                                             </button>
                                         ) : null}
                                         <button
@@ -260,7 +262,7 @@ export const MyBlogs = () => {
                                             title="Edit"
                                             className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-primary_hover hover:text-fg-secondary"
                                         >
-                                            <Edit04 className="size-4" />
+                                            <EditIcon className="size-4" />
                                         </button>
                                         <button
                                             type="button"
@@ -268,7 +270,7 @@ export const MyBlogs = () => {
                                             title="Details"
                                             className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-primary_hover hover:text-fg-secondary"
                                         >
-                                            <ArrowUpRight className="size-4" />
+                                            <ArrowOutwardIcon className="size-4" />
                                         </button>
                                     </div>
                                 </div>
@@ -305,7 +307,7 @@ export const MyBlogs = () => {
                         </div>
                         {selected.sync_platforms.length ? (
                             <div className="flex items-center gap-2 rounded-xl bg-success-50 p-3 text-xs text-success-700">
-                                <Check className="size-4" /> Syndicated to {selected.sync_platforms.join(", ")}
+                                <CheckIcon className="size-4" /> Syndicated to {selected.sync_platforms.join(", ")}
                             </div>
                         ) : null}
                         <div>
@@ -318,18 +320,18 @@ export const MyBlogs = () => {
                         <div className="flex flex-wrap gap-2 border-t border-secondary pt-3">
                             {selected.status !== "published" ? (
                                 <Button size="sm" color="primary" onClick={() => { act("publish", selected); setSelected(null); }}>
-                                    <Send01 className="size-4" data-icon /> Publish
+                                    <SendIcon className="size-4" data-icon /> Publish
                                 </Button>
                             ) : (
                                 <Button size="sm" color="secondary" onClick={() => { act("recycle", selected); setSelected(null); }}>
-                                    <ClockRewind className="size-4" data-icon /> Recycle now
+                                    <HistoryIcon className="size-4" data-icon /> Recycle now
                                 </Button>
                             )}
                             <Button size="sm" color="secondary" onClick={() => { setEditing(selected); setSelected(null); }}>
-                                <Edit04 className="size-4" data-icon /> Edit
+                                <EditIcon className="size-4" data-icon /> Edit
                             </Button>
                             <Button size="sm" color="secondary-destructive" onClick={() => act("delete", selected)}>
-                                <Trash01 className="size-4" data-icon /> Delete
+                                <DeleteIcon className="size-4" data-icon /> Delete
                             </Button>
                         </div>
                     </div>
@@ -399,43 +401,23 @@ const EditPostModal = ({ post, onClose, onSaved }: { post: Post | null; onClose:
                 </>
             }
         >
-            <div className="space-y-4">
-                <div>
-                    <Label htmlFor="edit-title">Title</Label>
-                    <Input id="edit-title" value={title} onChange={setTitle} className="mt-1.5" />
-                </div>
-                <div>
-                    <Label htmlFor="edit-excerpt">Summary</Label>
-                    <TextArea id="edit-excerpt" value={excerpt} onChange={setExcerpt} rows={2} className="mt-1.5" />
-                </div>
-                <div>
-                    <Label htmlFor="edit-content">Content</Label>
-                    <TextArea id="edit-content" value={content} onChange={setContent} rows={8} className="mt-1.5" />
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                        <Label htmlFor="edit-category">Category</Label>
-                        <select
-                            id="edit-category"
-                            value={category}
-                            onChange={(event) => setCategory(event.target.value)}
-                            className="mt-1.5 h-10 w-full rounded-lg border border-primary bg-primary px-3 text-sm text-primary shadow-xs outline-none focus:border-brand focus:ring-4 focus:ring-brand/10"
-                        >
-                            {["Growth", "Engineering", "Automation", "Analytics", "Strategy", "General"].map((option) => (
-                                <option key={option} value={option}>
-                                    {option}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
-                    <div>
-                        <Label htmlFor="edit-tags">Tags</Label>
-                        <Input id="edit-tags" value={tags} onChange={setTags} className="mt-1.5" />
-                    </div>
-                </div>
-            </div>
+            <Stack spacing={2}>
+                <TextField id="edit-title" label="Title" value={title} onChange={(event) => setTitle(event.target.value)} />
+                <TextField id="edit-excerpt" label="Summary" value={excerpt} onChange={(event) => setExcerpt(event.target.value)} multiline minRows={2} />
+                <TextField id="edit-content" label="Content" value={content} onChange={(event) => setContent(event.target.value)} multiline minRows={8} />
+                <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" } }}>
+                    <TextField id="edit-category" label="Category" select value={category} onChange={(event) => setCategory(event.target.value)}>
+                        {["Growth", "Engineering", "Automation", "Analytics", "Strategy", "General"].map((option) => (
+                            <MenuItem key={option} value={option}>
+                                {option}
+                            </MenuItem>
+                        ))}
+                    </TextField>
+                    <TextField id="edit-tags" label="Tags" value={tags} onChange={(event) => setTags(event.target.value)} />
+                </Box>
+            </Stack>
         </Modal>
     );
 };
 
-export const Icons = { User01 };
+export const Icons = { PersonIcon };

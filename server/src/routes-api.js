@@ -1,6 +1,6 @@
 import express from "express";
 import { sql, nowIso } from "./db.js";
-import { addDays, createApiSecret, newId } from "./security.js";
+import { addDays, createApiSecret, newId, sha256 } from "./security.js";
 import {
     annotateKey,
     backfillRecycleDates,
@@ -238,10 +238,10 @@ api.post(
         const unpublishAt = settings.auto_recycle_enabled ? computeUnpublishAt(now, settings.recycle_period_days) : null;
         const platforms = (
             await sql`
-                SELECT platform FROM linked_applications
+                SELECT name FROM linked_applications
                 WHERE user_id = ${userId} AND status = 'connected' AND auto_publish = 1`
         )
-            .map((row) => row.platform)
+            .map((row) => row.name)
             .join(",");
         await sql`
             UPDATE posts SET status = 'published', published_at = ${now}, unpublish_at = ${unpublishAt},
@@ -299,10 +299,19 @@ api.delete(
  *  Linked applications
  * ------------------------------------------------------------------ */
 
+/**
+ * Linked applications are configured by hand: a name, the application's URL and
+ * the API key it accepts. There is no catalogue of suggested platforms, and the
+ * key is write-only — it is stored hashed and only a masked hint is returned.
+ */
 api.get(
     "/linked-apps",
     asyncRoute(async (req, res) => {
-        const apps = await sql`SELECT * FROM linked_applications WHERE user_id = ${req.user.id} ORDER BY created_at ASC`;
+        const apps = await sql`
+            SELECT id, user_id, name, url, api_key_hint, status, auto_publish, created_at
+            FROM linked_applications
+            WHERE user_id = ${req.user.id}
+            ORDER BY created_at ASC`;
         res.json({ apps });
     }),
 );
@@ -314,11 +323,36 @@ api.patch(
         const rows = await sql`SELECT * FROM linked_applications WHERE user_id = ${userId} AND id = ${req.params.id} LIMIT 1`;
         const app = rows[0];
         if (!app) throw httpError(404, "That application is not linked.");
+
+        const name = req.body.name == null ? app.name : String(req.body.name).trim();
+        if (!name || name.length > 80) throw httpError(400, "Enter the application name.");
+
+        let url = app.url;
+        if (req.body.url != null) {
+            try {
+                url = new URL(String(req.body.url).trim()).toString();
+            } catch {
+                throw httpError(400, "Enter a valid URL, for example https://app.example.com.");
+            }
+        }
+
         const status = req.body.status ?? app.status;
         const autoPublish = req.body.auto_publish == null ? app.auto_publish : req.body.auto_publish ? 1 : 0;
-        await sql`UPDATE linked_applications SET status = ${status}, auto_publish = ${autoPublish} WHERE id = ${app.id}`;
-        await logActivity(userId, "linked", `${app.platform} is now ${status}.`);
-        const [updated] = await sql`SELECT * FROM linked_applications WHERE id = ${app.id}`;
+
+        // A new key replaces the stored hash; leaving the field out keeps the old one.
+        const newKey = String(req.body.api_key || "").trim();
+        const keyHash = newKey ? sha256(newKey) : app.api_key_hash;
+        const keyHint = newKey ? `••••${newKey.slice(-4)}` : app.api_key_hint;
+
+        await sql`
+            UPDATE linked_applications
+            SET name = ${name}, url = ${url}, status = ${status}, auto_publish = ${autoPublish},
+                api_key_hash = ${keyHash}, api_key_hint = ${keyHint}
+            WHERE id = ${app.id}`;
+        await logActivity(userId, "linked", `${name} updated.`);
+        const [updated] = await sql`
+            SELECT id, user_id, name, url, api_key_hint, status, auto_publish, created_at
+            FROM linked_applications WHERE id = ${app.id}`;
         res.json({ app: updated });
     }),
 );
@@ -327,15 +361,30 @@ api.post(
     "/linked-apps",
     asyncRoute(async (req, res) => {
         const userId = req.user.id;
-        const platform = String(req.body?.platform || "").trim();
-        const account = String(req.body?.account || "").trim();
-        if (!platform || !account) throw httpError(400, "Platform and account are required.");
+        const name = String(req.body?.name || "").trim();
+        const rawUrl = String(req.body?.url || "").trim();
+        const apiKey = String(req.body?.api_key || "").trim();
+
+        if (!name || name.length > 80) throw httpError(400, "Enter the application name.");
+        let url;
+        try {
+            url = new URL(rawUrl);
+        } catch {
+            throw httpError(400, "Enter a valid URL, for example https://app.example.com.");
+        }
+        if (!["http:", "https:"].includes(url.protocol)) throw httpError(400, "The URL must start with http:// or https://.");
+        if (!apiKey || apiKey.length < 8) throw httpError(400, "Enter the API key for this application.");
+
         const id = newId("app");
+        // Only a masked hint is ever readable again; the key itself is hashed.
+        const hint = `••••${apiKey.slice(-4)}`;
         await sql`
-            INSERT INTO linked_applications (id, user_id, platform, account, status, auto_publish, created_at)
-            VALUES (${id}, ${userId}, ${platform}, ${account}, ${"connected"}, 1, ${nowIso()})`;
-        await logActivity(userId, "linked", `Connected ${platform} (${account}).`);
-        const [app] = await sql`SELECT * FROM linked_applications WHERE id = ${id}`;
+            INSERT INTO linked_applications (id, user_id, name, url, api_key_hash, api_key_hint, status, auto_publish, created_at)
+            VALUES (${id}, ${userId}, ${name}, ${url.toString()}, ${sha256(apiKey)}, ${hint}, ${"connected"}, 1, ${nowIso()})`;
+        await logActivity(userId, "linked", `Connected ${name}.`);
+        const [app] = await sql`
+            SELECT id, user_id, name, url, api_key_hint, status, auto_publish, created_at
+            FROM linked_applications WHERE id = ${id}`;
         res.status(201).json({ app });
     }),
 );
@@ -347,7 +396,7 @@ api.delete(
         const rows = await sql`SELECT * FROM linked_applications WHERE user_id = ${userId} AND id = ${req.params.id} LIMIT 1`;
         if (!rows.length) throw httpError(404, "That application is not linked.");
         await sql`DELETE FROM linked_applications WHERE id = ${rows[0].id}`;
-        await logActivity(userId, "linked", `Disconnected ${rows[0].platform}.`);
+        await logActivity(userId, "linked", `Disconnected ${rows[0].name}.`);
         res.json({ ok: true });
     }),
 );

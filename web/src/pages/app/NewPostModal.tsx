@@ -1,12 +1,14 @@
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import MenuItem from "@mui/material/MenuItem";
+import Stack from "@mui/material/Stack";
+import TextField from "@mui/material/TextField";
+import Typography from "@mui/material/Typography";
+import SendIcon from "@mui/icons-material/Send";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Send01 } from "@untitledui/icons";
 
-import { Button } from "@/components/base/buttons/button";
-import { Input } from "@/components/base/input/input";
-import { Label } from "@/components/base/input/label";
-import { TextArea } from "@/components/base/textarea/textarea";
 import { Modal } from "@/components/app/Modal";
 import { api } from "@/lib/api";
 import { coverGradients, coverKeys } from "@/lib/format";
@@ -62,69 +64,35 @@ export const NewPostModal = ({ isOpen, onClose }: { isOpen: boolean; onClose: ()
             title="Create a new post"
             description=""
             footer={
-                <>
-                    <Button color="secondary" size="sm" onClick={onClose}>
-                        Cancel
-                    </Button>
-                    <Button color="secondary" size="sm" onClick={() => submit(false)} isLoading={saving}>
+                <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end", width: "100%" }}>
+                    <Button onClick={onClose}>Cancel</Button>
+                    <Button onClick={() => submit(false)} disabled={saving}>
                         Save draft
                     </Button>
-                    <Button color="primary" size="sm" onClick={() => submit(true)} isLoading={saving}>
-                        <Send01 className="size-4" data-icon /> Publish now
+                    <Button variant="contained" onClick={() => submit(true)} disabled={saving} startIcon={<SendIcon />}>
+                        Publish now
                     </Button>
-                </>
+                </Stack>
             }
         >
-            <div className="space-y-4">
+            <Stack spacing={2}>
+                <TextField id="post-title" label="Title" placeholder="How we halved our publishing time" value={title} onChange={(event) => setTitle(event.target.value)} required />
+                <TextField id="post-excerpt" label="Short summary" value={excerpt} onChange={(event) => setExcerpt(event.target.value)} multiline minRows={2} />
+                <TextField id="post-content" label="Content" value={content} onChange={(event) => setContent(event.target.value)} multiline minRows={6} />
+                <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" } }}>
+                    <TextField id="post-category" label="Category" select value={category} onChange={(event) => setCategory(event.target.value)}>
+                        {["Growth", "Engineering", "Automation", "Analytics", "Strategy", "General"].map((option) => (
+                            <MenuItem key={option} value={option}>
+                                {option}
+                            </MenuItem>
+                        ))}
+                    </TextField>
+                    <TextField id="post-tags" label="Tags" placeholder="seo, workflow" value={tags} onChange={(event) => setTags(event.target.value)} />
+                </Box>
                 <div>
-                    <Label htmlFor="post-title">Title</Label>
-                    <Input id="post-title" placeholder="How we halved our publishing time" value={title} onChange={setTitle} className="mt-1.5" />
-                </div>
-                <div>
-                    <Label htmlFor="post-excerpt">Short summary</Label>
-                    <TextArea
-                        id="post-excerpt"
-                        placeholder="One or two lines that appear on cards and social previews."
-                        value={excerpt}
-                        onChange={setExcerpt}
-                        rows={2}
-                        className="mt-1.5"
-                    />
-                </div>
-                <div>
-                    <Label htmlFor="post-content">Content</Label>
-                    <TextArea
-                        id="post-content"
-                        placeholder="Markdown is supported…"
-                        value={content}
-                        onChange={setContent}
-                        rows={6}
-                        className="mt-1.5"
-                    />
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                        <Label htmlFor="post-category">Category</Label>
-                        <select
-                            id="post-category"
-                            value={category}
-                            onChange={(event) => setCategory(event.target.value)}
-                            className="mt-1.5 h-10 w-full rounded-lg border border-primary bg-primary px-3 text-sm text-primary shadow-xs outline-none focus:border-brand focus:ring-4 focus:ring-brand/10"
-                        >
-                            {["Growth", "Engineering", "Automation", "Analytics", "Strategy", "General"].map((option) => (
-                                <option key={option} value={option}>
-                                    {option}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
-                    <div>
-                        <Label htmlFor="post-tags">Tags</Label>
-                        <Input id="post-tags" placeholder="seo, workflow" value={tags} onChange={setTags} className="mt-1.5" />
-                    </div>
-                </div>
-                <div>
-                    <Label>Cover colour</Label>
+                    <Typography variant="caption" color="text.secondary">
+                        Cover colour
+                    </Typography>
                     <div className="mt-2 flex flex-wrap gap-2">
                         {coverKeys.map((key) => (
                             <button
@@ -141,7 +109,7 @@ export const NewPostModal = ({ isOpen, onClose }: { isOpen: boolean; onClose: ()
                         ))}
                     </div>
                 </div>
-            </div>
+            </Stack>
         </Modal>
     );
 };

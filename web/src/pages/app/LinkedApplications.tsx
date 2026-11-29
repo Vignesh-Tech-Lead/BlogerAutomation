@@ -1,39 +1,37 @@
+import AddIcon from "@mui/icons-material/Add";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlined";
+import LinkIcon from "@mui/icons-material/Link";
+import SendIcon from "@mui/icons-material/Send";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import CircularProgress from "@mui/material/CircularProgress";
+import Divider from "@mui/material/Divider";
+import IconButton from "@mui/material/IconButton";
+import Link from "@mui/material/Link";
+import Paper from "@mui/material/Paper";
+import Stack from "@mui/material/Stack";
+import TextField from "@mui/material/TextField";
+import Tooltip from "@mui/material/Tooltip";
+import Typography from "@mui/material/Typography";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import {
-    AlertCircle,
-    ArrowUpRight,
-    CheckCircle,
-    Globe01,
-    Link01,
-    Link02,
-    Plus,
-    RefreshCw03,
-    Send01,
-    Settings01,
-    Trash01,
-    Zap,
-} from "@untitledui/icons";
 
-import { Button } from "@/components/base/buttons/button";
-import { Input } from "@/components/base/input/input";
-import { Label } from "@/components/base/input/label";
-import { Toggle } from "@/components/base/toggle/toggle";
-import { Card, CardHeader, EmptyState, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
 import { Modal } from "@/components/app/Modal";
-import { PlatformBadge, tones } from "@/components/app/widgets";
+import { PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
 import { api, type LinkedApp } from "@/lib/api";
-import { formatDate, relativeTime } from "@/lib/format";
-import { cx } from "@/utils/cx";
+import { relativeTime } from "@/lib/format";
 
-const AVAILABLE = ["WordPress", "Medium", "Dev.to", "LinkedIn", "Ghost", "Hashnode", "Blogger", "Substack", "Notion"];
+type Draft = { name: string; url: string; api_key: string };
+
+const emptyDraft: Draft = { name: "", url: "", api_key: "" };
 
 export const LinkedApplications = () => {
     const [apps, setApps] = useState<LinkedApp[] | null>(null);
     const [connectOpen, setConnectOpen] = useState(false);
-    const [platform, setPlatform] = useState("WordPress");
-    const [account, setAccount] = useState("");
+    const [draft, setDraft] = useState<Draft>(emptyDraft);
     const [saving, setSaving] = useState(false);
+    const [editing, setEditing] = useState<LinkedApp | null>(null);
+    const [editDraft, setEditDraft] = useState<Draft>(emptyDraft);
 
     const load = () =>
         api.linkedApps()
@@ -44,235 +42,205 @@ export const LinkedApplications = () => {
         load();
     }, []);
 
-    const update = async (app: LinkedApp, body: Partial<LinkedApp>) => {
+    const setField = (key: keyof Draft) => (event: React.ChangeEvent<HTMLInputElement>) =>
+        setDraft((current) => ({ ...current, [key]: event.target.value }));
+
+    const setEditField = (key: keyof Draft) => (event: React.ChangeEvent<HTMLInputElement>) =>
+        setEditDraft((current) => ({ ...current, [key]: event.target.value }));
+
+    const connect = async () => {
+        setSaving(true);
         try {
-            await api.updateLinkedApp(app.id, body);
-            toast.success(`${app.platform} updated.`);
+            await api.addLinkedApp({ name: draft.name.trim(), url: draft.url.trim(), api_key: draft.api_key.trim() });
+            toast.success(`${draft.name.trim()} added.`);
+            setDraft(emptyDraft);
+            setConnectOpen(false);
+            load();
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Could not add the application.");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const saveEdit = async () => {
+        if (!editing) return;
+        setSaving(true);
+        try {
+            const body: Record<string, string> = {
+                name: editDraft.name.trim(),
+                url: editDraft.url.trim(),
+            };
+            if (editDraft.api_key.trim()) body.api_key = editDraft.api_key.trim();
+            await api.updateLinkedApp(editing.id, body as Partial<LinkedApp>);
+            toast.success(`${editDraft.name.trim()} updated.`);
+            setEditing(null);
+            load();
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Could not update the application.");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const toggleAutoPublish = async (app: LinkedApp) => {
+        try {
+            await api.updateLinkedApp(app.id, { auto_publish: app.auto_publish ? 0 : 1 });
             load();
         } catch (error) {
             toast.error(error instanceof Error ? error.message : "Could not update the application.");
         }
     };
 
-    const connect = async () => {
-        if (!account.trim()) return toast.error("Enter the account or site for this platform.");
-        setSaving(true);
-        try {
-            await api.addLinkedApp(platform, account.trim());
-            toast.success(`${platform} connected.`);
-            setAccount("");
-            setConnectOpen(false);
-            load();
-        } catch (error) {
-            toast.error(error instanceof Error ? error.message : "Could not connect.");
-        } finally {
-            setSaving(false);
-        }
-    };
-
     const remove = async (app: LinkedApp) => {
         try {
             await api.removeLinkedApp(app.id);
-            toast.success(`${app.platform} disconnected.`);
+            toast.success(`${app.name} removed.`);
             load();
         } catch (error) {
-            toast.error(error instanceof Error ? error.message : "Could not disconnect.");
+            toast.error(error instanceof Error ? error.message : "Could not remove the application.");
         }
     };
 
-    const connected = apps?.filter((app) => app.status === "connected").length ?? 0;
-    const syndicating = apps?.filter((app) => app.auto_publish && app.status === "connected").length ?? 0;
+    const openEdit = (app: LinkedApp) => {
+        setEditing(app);
+        setEditDraft({ name: app.name, url: app.url, api_key: "" });
+    };
 
     return (
-        <div className="space-y-5">
+        <Stack spacing={3}>
             <PageHeader
-                title="Linked Applications"
+                title="Linked applications"
                 actions={
-                    <Button color="primary" size="sm" onClick={() => setConnectOpen(true)}>
-                        <Plus className="size-4" data-icon /> Connect application
+                    <Button
+                        variant="contained"
+                        startIcon={<AddIcon />}
+                        onClick={() => {
+                            setDraft(emptyDraft);
+                            setConnectOpen(true);
+                        }}
+                    >
+                        Add application
                     </Button>
                 }
             />
 
-            <div className="grid gap-3 sm:grid-cols-3">
-                {[
-                    { label: "Connected", value: connected, icon: CheckCircle, tone: "green" as const },
-                    { label: "Auto-publishing", value: syndicating, icon: Send01, tone: "brand" as const },
-                    { label: "Need attention", value: (apps?.length ?? 0) - connected, icon: AlertCircle, tone: "orange" as const },
-                ].map((item) => (
-                    <div key={item.label} className={cx("card-soft flex items-center gap-3 rounded-xl border border-secondary bg-primary p-4")}>
-                        <span className={cx("flex size-10 items-center justify-center rounded-lg", tones[item.tone].icon)}>
-                            <item.icon className="size-5" />
-                        </span>
-                        <div>
-                            <p className="text-xl font-semibold text-primary">{item.value}</p>
-                            <p className="text-xs font-medium text-tertiary">{item.label}</p>
-                        </div>
-                    </div>
-                ))}
-            </div>
-
             {apps === null ? (
-                <div className="grid gap-4 md:grid-cols-2">
-                    {[0, 1, 2, 3].map((key) => (
-                        <Skeleton key={key} className="h-40 rounded-2xl" />
+                <Stack spacing={1.5}>
+                    {[0, 1].map((key) => (
+                        <Skeleton key={key} className="h-24" />
                     ))}
-                </div>
+                </Stack>
             ) : apps.length === 0 ? (
-                <Card>
-                    <EmptyState
-                        icon={<Link01 className="size-5" />}
-                        title="No applications linked yet"
-                        action={
-                            <Button color="primary" size="sm" onClick={() => setConnectOpen(true)}>
-                                <Plus className="size-4" data-icon /> Connect application
-                            </Button>
-                        }
-                    />
-                </Card>
+                <Paper variant="outlined" sx={{ p: 6, textAlign: "center" }}>
+                    <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                        No applications yet
+                    </Typography>
+                    <Button variant="contained" sx={{ mt: 2 }} startIcon={<AddIcon />} onClick={() => setConnectOpen(true)}>
+                        Add application
+                    </Button>
+                </Paper>
             ) : (
-                <div className="grid gap-4 md:grid-cols-2">
+                <Stack spacing={1.5}>
                     {apps.map((app) => (
-                        <Card key={app.id} className="flex flex-col">
-                            <div className="flex items-start justify-between gap-3 border-b border-secondary p-5">
-                                <div className="flex items-center gap-3">
-                                    <PlatformBadge platform={app.platform} />
-                                    <div>
-                                        <p className="text-md font-semibold text-primary">{app.platform}</p>
-                                        <p className="text-xs text-tertiary">{app.account}</p>
-                                    </div>
-                                </div>
-                                <StatusPill status={app.status} />
-                            </div>
-                            <div className="flex flex-1 flex-col gap-4 p-5">
-                                <div className="flex items-center justify-between rounded-xl bg-secondary/60 p-3">
-                                    <div>
-                                        <p className="text-sm font-semibold text-primary">Auto-publish</p>
-                                        <p className="text-xs text-tertiary">Push new posts to this platform automatically</p>
-                                    </div>
-                                    <Toggle
-                                        size="sm"
-                                        isSelected={Boolean(app.auto_publish)}
-                                        onChange={(selected) => update(app, { auto_publish: selected ? 1 : 0 })}
-                                        aria-label={`Auto-publish to ${app.platform}`}
-                                    />
-                                </div>
+                        <Paper key={app.id} variant="outlined" sx={{ p: 2.5 }}>
+                            <Box sx={{ display: "flex", alignItems: "flex-start", gap: 2, flexWrap: "wrap" }}>
+                                <Box sx={{ minWidth: 0, flex: 1 }}>
+                                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                                        <Typography variant="subtitle1" sx={{ fontWeight: 600 }} noWrap>
+                                            {app.name}
+                                        </Typography>
+                                        <StatusPill status={app.status} />
+                                    </Box>
 
-                                <div className="grid grid-cols-2 gap-2 text-xs">
-                                    <div className="rounded-lg border border-secondary p-2.5">
-                                        <p className="text-quaternary">Linked</p>
-                                        <p className="mt-0.5 font-semibold text-secondary">{formatDate(app.created_at)}</p>
-                                    </div>
-                                    <div className="rounded-lg border border-secondary p-2.5">
-                                        <p className="text-quaternary">Last activity</p>
-                                        <p className="mt-0.5 font-semibold text-secondary">{relativeTime(app.created_at)}</p>
-                                    </div>
-                                </div>
+                                    <Stack direction="row" spacing={1} sx={{ mt: 0.5, alignItems: "center", color: "text.secondary" }}>
+                                        <LinkIcon sx={{ fontSize: 15 }} />
+                                        <Link href={app.url} target="_blank" rel="noreferrer noopener" variant="body2" underline="hover" noWrap>
+                                            {app.url}
+                                        </Link>
+                                    </Stack>
 
-                                {app.status === "attention" ? (
-                                    <div className="flex items-start gap-2 rounded-xl border border-warning-200 bg-warning-50 p-3 text-xs text-warning-700">
-                                        <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                                        Re-authentication required.
-                                    </div>
-                                ) : null}
+                                    <Stack direction={{ xs: "column", sm: "row" }} spacing={{ xs: 0.5, sm: 3 }} sx={{ mt: 1 }}>
+                                        <Typography variant="caption" color="text.secondary">
+                                            API key <Box component="span" sx={{ fontFamily: "monospace" }}>{app.api_key_hint || "not stored"}</Box>
+                                        </Typography>
+                                        <Typography variant="caption" color="text.secondary">
+                                            Added {relativeTime(app.created_at)}
+                                        </Typography>
+                                    </Stack>
+                                </Box>
 
-                                <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
-                                    {app.status !== "connected" ? (
-                                        <Button size="sm" color="primary" onClick={() => update(app, { status: "connected" })}>
-                                            <RefreshCw03 className="size-4" data-icon /> Reconnect
+                                <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
+                                    <Tooltip title={app.auto_publish ? "Auto-publish on" : "Auto-publish off"}>
+                                        <Button size="small" variant={app.auto_publish ? "contained" : "outlined"} onClick={() => toggleAutoPublish(app)}>
+                                            {app.auto_publish ? "Auto-publish" : "Paused"}
                                         </Button>
-                                    ) : (
-                                        <Button size="sm" color="primary" onClick={() => toast.success(`Test post sent to ${app.platform}.`)}>
-                                            <Zap className="size-4" data-icon /> Send test post
-                                        </Button>
-                                    )}
-                                    <Button size="sm" color="secondary" onClick={() => update(app, { status: "disconnected" })}>
-                                        Disable
+                                    </Tooltip>
+                                    <Tooltip title="Send test post">
+                                        <IconButton size="small" onClick={() => toast.success(`Test post sent to ${app.name}.`)} aria-label={`Send test post to ${app.name}`}>
+                                            <SendIcon fontSize="small" />
+                                        </IconButton>
+                                    </Tooltip>
+                                    <Button size="small" onClick={() => openEdit(app)}>
+                                        Edit
                                     </Button>
-                                    <Button size="sm" color="secondary-destructive" onClick={() => remove(app)} className="ml-auto">
-                                        <Trash01 className="size-4" data-icon />
-                                    </Button>
-                                </div>
-                            </div>
-                        </Card>
+                                    <Tooltip title="Remove">
+                                        <IconButton size="small" color="error" onClick={() => remove(app)} aria-label={`Remove ${app.name}`}>
+                                            <DeleteOutlineIcon fontSize="small" />
+                                        </IconButton>
+                                    </Tooltip>
+                                </Stack>
+                            </Box>
+                        </Paper>
                     ))}
-                </div>
+                </Stack>
             )}
-
-
-            <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
-                <div className="flex items-center gap-3">
-                    <span className="flex size-9 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
-                        <Settings01 className="size-4.5" />
-                    </span>
-                    <p className="text-sm text-secondary">
-                        
-                    </p>
-                </div>
-                <div className="flex gap-2">
-                    <Button size="sm" color="secondary" onClick={() => (window.location.href = "/settings?tab=mcp")}>
-                        <Link02 className="size-4" data-icon /> MCP
-                    </Button>
-                    <Button size="sm" color="secondary" onClick={() => (window.location.href = "/settings?tab=api")}>
-                        <Globe01 className="size-4" data-icon /> API keys
-                    </Button>
-                </div>
-            </Card>
 
             <Modal
                 isOpen={connectOpen}
                 onClose={() => setConnectOpen(false)}
-                title="Connect an application"
+                title="Add application"
                 footer={
                     <>
-                        <Button color="secondary" size="sm" onClick={() => setConnectOpen(false)}>
-                            Cancel
-                        </Button>
-                        <Button color="primary" size="sm" onClick={connect} isLoading={saving}>
-                            Connect
+                        <Button onClick={() => setConnectOpen(false)}>Cancel</Button>
+                        <Button variant="contained" onClick={connect} disabled={saving || !draft.name.trim() || !draft.url.trim() || !draft.api_key.trim()}>
+                            {saving ? <CircularProgress size={16} color="inherit" /> : "Add application"}
                         </Button>
                     </>
                 }
             >
-                <div className="space-y-4">
-                    <div>
-                        <Label>Platform</Label>
-                        <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-3">
-                            {AVAILABLE.map((option) => (
-                                <button
-                                    key={option}
-                                    type="button"
-                                    onClick={() => setPlatform(option)}
-                                    className={cx(
-                                        "flex flex-col items-center gap-1.5 rounded-xl border p-2.5 text-xs font-semibold transition",
-                                        platform === option
-                                            ? "border-brand-300 bg-brand-primary_alt text-brand-secondary ring-2 ring-brand/20"
-                                            : "border-secondary text-secondary hover:bg-primary_hover",
-                                    )}
-                                >
-                                    <PlatformBadge platform={option} size="sm" />
-                                    {option}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                    <div>
-                        <Label htmlFor="account">Account / site</Label>
-                        <Input
-                            id="account"
-                            placeholder="e.g. blogflow.wordpress.com"
-                            value={account}
-                            onChange={setAccount}
-                            className="mt-1.5"
-                            icon={Link02}
-                        />
-                    </div>
-                    <div className="flex items-start gap-2 rounded-xl bg-secondary/60 p-3 text-xs text-tertiary">
-                        <ArrowUpRight className="mt-0.5 size-3.5" />
-                        
-                    </div>
-                </div>
+                <Stack spacing={2}>
+                    <TextField label="Application name" value={draft.name} onChange={setField("name")} placeholder="Company blog" required />
+                    <TextField label="URL" value={draft.url} onChange={setField("url")} placeholder="https://blog.example.com" type="url" required />
+                    <TextField label="API key" value={draft.api_key} onChange={setField("api_key")} placeholder="Paste the key" type="password" required />
+                </Stack>
             </Modal>
-        </div>
+
+            <Modal
+                isOpen={Boolean(editing)}
+                onClose={() => setEditing(null)}
+                title="Edit application"
+                footer={
+                    <>
+                        <Button onClick={() => setEditing(null)}>Cancel</Button>
+                        <Button variant="contained" onClick={saveEdit} disabled={saving || !editDraft.name.trim() || !editDraft.url.trim()}>
+                            {saving ? <CircularProgress size={16} color="inherit" /> : "Save"}
+                        </Button>
+                    </>
+                }
+            >
+                <Stack spacing={2}>
+                    <TextField label="Application name" value={editDraft.name} onChange={setEditField("name")} required />
+                    <TextField label="URL" value={editDraft.url} onChange={setEditField("url")} type="url" required />
+                    <TextField
+                        label="API key"
+                        value={editDraft.api_key}
+                        onChange={setEditField("api_key")}
+                        type="password"
+                        placeholder={editing?.api_key_hint ? `Leave blank to keep ${editing.api_key_hint}` : "Paste the key"}
+                    />
+                </Stack>
+            </Modal>
+        </Stack>
     );
 };

@@ -2,7 +2,7 @@
 
 A complete blog post automation application: a split-screen Supabase sign-in, a colourful analytics dashboard, a post pipeline, linked publishing platforms, and a settings area where you invite people and plan your **MCP servers** and the **API recycle period**. Accounts live in **Supabase Auth** — invite-only, one role, no sign-up form.
 
-Built with **React 19 + Vite + TypeScript + Tailwind CSS v4** and the **[Untitled UI React](https://github.com/untitleduico/react)** component library. The backend is an **Express** API on **Supabase Postgres**, with identity delegated to **Supabase Auth**, deployed as a Vercel serverless function.
+Built with **React 19 + Vite + TypeScript + Tailwind CSS v4**, with all controls rendered by **[MUI (Material UI)](https://github.com/mui/material-ui)**. The backend is an **Express** API on **Supabase Postgres**, with identity delegated to **Supabase Auth**, deployed as a Vercel serverless function.
 
 ---
 
@@ -31,14 +31,14 @@ That is exactly how it works:
 | **Dashboard** | Greeting hero with recycle-pipeline summary, four colourful KPI cards, publishing-vs-recycling area chart (Recharts), library-mix donut, recycle countdown list, automation activity feed, recent posts table, workspace configuration snapshot. |
 | **Blogs** | Card grid of every post (published / scheduled / draft / recycled), featured post, filter tabs, debounced search, cover gradients, recycle countdowns. |
 | **My Blogs** | Personal library with per-status counts, inline actions (publish, recycle now, restore, edit, details, delete), detail drawer with full metadata and an edit modal. |
-| **Linked Application** | Connected platforms (WordPress, Medium, Dev.to, LinkedIn, Ghost, Hashnode…), per-platform auto-publish toggle, reconnect/disable/disconnect, “send test post”, and an explainer of what happens on publish day vs recycle day. |
+| **Linked Application** | Each application is configured by hand with three fields — **name**, **URL** and **API key** (stored hashed, shown only as a masked hint). No provider catalogue or suggestions. Per-application auto-publish toggle, edit, “send test post”, remove. |
 | **Settings → Account** | Editable display name, member-since / last sign-in, a pointer to Supabase for password resets, and an invite form listing pending invites. |
 | **Settings → API recycle period** | Day slider + presets + numeric input, auto-recycle switch, grace period, **live schedule preview table** (removal date + days left for each live post), and instant re-stamping of live posts on save. |
 | **Settings → MCP servers** | Register HTTP/SSE/stdio servers with tools, enable/disable, ping, remove, plus a copy-ready MCP client snippet. |
 | **Settings → API keys** | Create with scopes, one-time secret reveal, rotate, revoke; each key shows its rotation window and days left, driven by the recycle period. API keys authenticate real requests (`x-api-key`). |
 | **Extras** | Toasts (Sonner), skeleton loaders, empty states, responsive down to mobile, settings audit trail + activity log. |
 
-Untitled UI React components used (vendored into `web/src/components`, as the library is copy-and-paste): Button, Input, TextArea, Label, HintText, Checkbox, Toggle, Avatar, Badges, Dropdown, Select/ComboBox, Tooltip, ProgressBar, FeaturedIcon, plus the official Tailwind theme (`styles/theme.css`, `typography.css`).
+MUI components used: AppBar/Toolbar, Container, Paper/Card, Table family, Dialog, TextField (incl. `select` and multiline), Button/IconButton, Checkbox, Switch, Slider, Chip, Menu, Alert, Avatar, Tooltip, and `@mui/icons-material`. The theme lives in `web/src/theme/mui.ts` (flat surfaces, no elevation) and is applied by `web/src/theme/MuiProvider.tsx`.
 
 ---
 

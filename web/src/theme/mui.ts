@@ -1,0 +1,81 @@
+import { createTheme } from "@mui/material/styles";
+
+/**
+ * BlogFlow theme — flat, letter-based, no gradients or decorative shadows.
+ *
+ * Colours are the palette the app already used (brand violet, grey scale, status
+ * colours), so the MUI migration keeps the visual identity while changing the
+ * component library.
+ */
+const brand = {
+    main: "#7f56d9",
+    dark: "#6941c6",
+    light: "#f4ebff",
+    contrastText: "#ffffff",
+};
+
+export const theme = createTheme({
+    cssVariables: { cssVarPrefix: "bf" },
+    palette: {
+        mode: "light",
+        primary: brand,
+        secondary: { main: "#344054", contrastText: "#ffffff" },
+        error: { main: "#d92d20" },
+        warning: { main: "#dc6803" },
+        success: { main: "#079455" },
+        info: { main: "#1570ef" },
+        background: { default: "#f9fafb", paper: "#ffffff" },
+        text: { primary: "#101828", secondary: "#475467", disabled: "#98a2b3" },
+        divider: "#e4e7ec",
+    },
+    shape: { borderRadius: 8 },
+    typography: {
+        fontFamily: 'var(--font-inter, "Inter"), -apple-system, "Segoe UI", Roboto, Arial, sans-serif',
+        button: { textTransform: "none", fontWeight: 600 },
+        h1: { fontSize: "1.75rem", fontWeight: 600, letterSpacing: "-0.02em" },
+        h2: { fontSize: "1.375rem", fontWeight: 600, letterSpacing: "-0.01em" },
+        h3: { fontSize: "1.125rem", fontWeight: 600 },
+        h4: { fontSize: "1rem", fontWeight: 600 },
+        body2: { fontSize: "0.875rem" },
+        caption: { fontSize: "0.75rem" },
+    },
+    components: {
+        MuiCssBaseline: {
+            styleOverrides: {
+                body: { backgroundColor: "#f9fafb" },
+            },
+        },
+        MuiButton: {
+            defaultProps: { disableElevation: true, disableRipple: false },
+            styleOverrides: {
+                root: { boxShadow: "none", borderRadius: 8 },
+                sizeSmall: { minHeight: 34 },
+                sizeMedium: { minHeight: 40 },
+                sizeLarge: { minHeight: 44 },
+            },
+        },
+        MuiPaper: {
+            defaultProps: { elevation: 0 },
+            styleOverrides: { root: { backgroundImage: "none" } },
+        },
+        MuiCard: {
+            defaultProps: { elevation: 0, variant: "outlined" },
+            styleOverrides: {
+                root: { borderColor: "#e4e7ec", backgroundImage: "none", boxShadow: "none" },
+            },
+        },
+        MuiAppBar: {
+            defaultProps: { elevation: 0, color: "inherit" },
+            styleOverrides: {
+                root: { backgroundImage: "none", boxShadow: "none", borderBottom: "1px solid #e4e7ec" },
+            },
+        },
+        MuiTextField: { defaultProps: { size: "small", fullWidth: true } },
+        MuiOutlinedInput: { styleOverrides: { root: { backgroundColor: "#ffffff" } } },
+        MuiDialog: { styleOverrides: { paper: { border: "1px solid #e4e7ec", backgroundImage: "none" } } },
+        MuiTableCell: { styleOverrides: { root: { borderColor: "#e4e7ec" }, head: { fontWeight: 600, color: "#475467" } } },
+        MuiChip: { styleOverrides: { root: { borderRadius: 6, fontWeight: 500 } } },
+        MuiTooltip: { defaultProps: { arrow: true } },
+        MuiTab: { styleOverrides: { root: { textTransform: "none", fontWeight: 600, minHeight: 42 } } },
+    },
+});

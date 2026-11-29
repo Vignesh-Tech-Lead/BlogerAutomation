@@ -45,10 +45,15 @@ export type Post = {
     days_left: number | null;
 };
 
+/** An application the workspace publishes to, configured by hand. */
 export type LinkedApp = {
     id: string;
-    platform: string;
-    account: string;
+    /** Display name the user gave it. */
+    name: string;
+    /** Where the application lives. */
+    url: string;
+    /** Masked hint of the stored API key, e.g. "••••7f2a". Never the key. */
+    api_key_hint: string;
     status: "connected" | "attention" | "disconnected";
     auto_publish: number;
     created_at: string;
@@ -205,8 +210,8 @@ export const api = {
     linkedApps: () => request<{ apps: LinkedApp[] }>("/linked-apps"),
     updateLinkedApp: (id: string, body: Partial<LinkedApp>) =>
         request<{ app: LinkedApp }>(`/linked-apps/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
-    addLinkedApp: (platform: string, account: string) =>
-        request<{ app: LinkedApp }>("/linked-apps", { method: "POST", body: JSON.stringify({ platform, account }) }),
+    addLinkedApp: (body: { name: string; url: string; api_key: string }) =>
+        request<{ app: LinkedApp }>("/linked-apps", { method: "POST", body: JSON.stringify(body) }),
     removeLinkedApp: (id: string) => request<{ ok: true }>(`/linked-apps/${id}`, { method: "DELETE" }),
 
     updateProfile: (name: string) => request<{ user: User }>("/auth/profile", { method: "PATCH", body: JSON.stringify({ name }) }),

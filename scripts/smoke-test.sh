@@ -108,8 +108,11 @@ check "mcp ping" ok "$(curl -s -b /tmp/u.txt -X POST $B/settings/mcp/$MC/ping | 
 curl -s -b /tmp/u.txt -X DELETE $B/settings/mcp/$MC > /dev/null
 
 echo "== 15. Linked app connect/disconnect"
-LA=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps -H "$J" -d '{"platform":"Substack","account":"test.substack.com"}' | jget 'j.app.id')
-check "linked app created" found "$(curl -s -b /tmp/u.txt $B/linked-apps | jget 'j.apps.some(a=>a.platform==="Substack")?"found":"missing"')"
+LA=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps -H "$J" -d '{"name":"Company blog","url":"https://blog.example.com","api_key":"smoke_test_key_123"}' | jget 'j.app.id')
+LINKED=$(curl -s -b /tmp/u.txt $B/linked-apps)
+check "linked app created" 1 "$(echo "$LINKED" | grep -c '"name":"Company blog"')"
+check "linked app keeps a masked key hint" 1 "$(echo "$LINKED" | grep -c '"api_key_hint":"')"
+check "api key never returned" 0 "$(echo "$LINKED" | grep -c smoke_test_key_123 || true)"
 curl -s -b /tmp/u.txt -X DELETE $B/linked-apps/$LA > /dev/null
 
 echo "== 16. Profile is editable, email comes from Supabase"

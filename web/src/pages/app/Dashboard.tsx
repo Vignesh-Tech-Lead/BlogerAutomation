@@ -1,30 +1,34 @@
+import Chip from "@mui/material/Chip";
+import Table from "@mui/material/Table";
+import TableBody from "@mui/material/TableBody";
+import TableCell from "@mui/material/TableCell";
+import TableHead from "@mui/material/TableHead";
+import TableRow from "@mui/material/TableRow";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-    ActivityHeart,
-    AlertTriangle,
-    ArrowRight,
-    ArrowUpRight,
-    BookOpen01,
-    Calendar,
-    CheckCircle,
-    ClockRewind,
-    DotsVertical,
-    Edit04,
-    Eye,
-    Globe01,
-    Key01,
-    Lightning01,
-    Link01,
-    Plus,
-    RefreshCw03,
-    Server01,
-    Settings01,
-    Shield01,
-    TrendUp01,
-    User01,
-    Zap,
-} from "@untitledui/icons";
+import MonitorHeartIcon from "@mui/icons-material/MonitorHeart";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
+import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
+import ArrowOutwardIcon from "@mui/icons-material/ArrowOutward";
+import MenuBookIcon from "@mui/icons-material/MenuBook";
+import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import HistoryIcon from "@mui/icons-material/History";
+import MoreVertIcon from "@mui/icons-material/MoreVert";
+import EditIcon from "@mui/icons-material/Edit";
+import VisibilityIcon from "@mui/icons-material/Visibility";
+import LanguageIcon from "@mui/icons-material/Language";
+import VpnKeyIcon from "@mui/icons-material/VpnKey";
+import BoltIcon from "@mui/icons-material/Bolt";
+import LinkIcon from "@mui/icons-material/Link";
+import AddIcon from "@mui/icons-material/Add";
+import RefreshIcon from "@mui/icons-material/Refresh";
+import DnsIcon from "@mui/icons-material/Dns";
+import SettingsIcon from "@mui/icons-material/Settings";
+import ShieldIcon from "@mui/icons-material/Shield";
+import TrendingUpIcon from "@mui/icons-material/TrendingUp";
+import PersonIcon from "@mui/icons-material/Person";
+import FlashOnIcon from "@mui/icons-material/FlashOn";
 import {
     Area,
     AreaChart,
@@ -40,7 +44,7 @@ import {
 
 import { Button } from "@/components/base/buttons/button";
 import { Card, CardHeader, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
-import { Meter, PlatformBadge, StatCard, MiniStat, tones } from "@/components/app/widgets";
+import { Meter, StatCard, MiniStat, tones } from "@/components/app/widgets";
 import { NewPostModal } from "@/pages/app/NewPostModal";
 import { api, type Overview } from "@/lib/api";
 import { coverGradients, formatDate, formatNumber, relativeTime, useGreeting } from "@/lib/format";
@@ -49,22 +53,22 @@ import { toast } from "sonner";
 
 const PIE_COLORS = ["#7f56d9", "#1570ef", "#0e9384", "#dc6803", "#dd2590", "#444ce7", "#98a2b3"];
 
-const activityIcon: Record<string, typeof Zap> = {
+const activityIcon: Record<string, typeof FlashOnIcon> = {
     published: SendIcon(),
-    recycled: ClockRewind,
-    draft: Edit04,
-    login: Eye,
-    security: Shield01,
-    apikey: Key01,
-    mcp: Server01,
-    linked: Link01,
-    settings: Settings01,
-    account: CheckCircle,
-    deleted: AlertTriangle,
+    recycled: HistoryIcon,
+    draft: EditIcon,
+    login: VisibilityIcon,
+    security: ShieldIcon,
+    apikey: VpnKeyIcon,
+    mcp: DnsIcon,
+    linked: LinkIcon,
+    settings: SettingsIcon,
+    account: CheckCircleIcon,
+    deleted: WarningAmberIcon,
 };
 
 function SendIcon() {
-    return Lightning01;
+    return BoltIcon;
 }
 
 export const Dashboard = () => {
@@ -81,7 +85,7 @@ export const Dashboard = () => {
                 setData(result);
                 if (result.sweep.recycled.length) {
                     toast.info(
-                        `${result.sweep.recycled.length} post(s) reached their recycle period and were removed from your platform.`,
+                        `${result.sweep.recycled.length} post(s) reached their recycle period and were moved to recycled.`,
                     );
                 }
             })
@@ -138,10 +142,10 @@ export const Dashboard = () => {
                 actions={
                     <>
                         <Button color="secondary" size="sm" onClick={() => navigate("/settings?tab=recycle")}>
-                            <Settings01 className="size-4" data-icon /> Recycle period
+                            <SettingsIcon className="size-4" data-icon /> Recycle period
                         </Button>
                         <Button color="primary" size="sm" onClick={() => setNewPost(true)}>
-                            <Plus className="size-4" data-icon /> New post
+                            <AddIcon className="size-4" data-icon /> New post
                         </Button>
                     </>
                 }
@@ -161,10 +165,10 @@ export const Dashboard = () => {
                         </p>
                         <div className="mt-4 flex flex-wrap items-center gap-2">
                             <Button color="secondary" size="sm" onClick={() => navigate("/settings?tab=recycle")}>
-                                <ClockRewind className="size-4" data-icon /> Change period
+                                <HistoryIcon className="size-4" data-icon /> Change period
                             </Button>
                             <Button color="secondary" size="sm" onClick={() => navigate("/my-blogs?status=recycled")}>
-                                Recycled ({stats.recycled}) <ArrowRight className="size-4" data-icon />
+                                Recycled ({stats.recycled}) <ArrowForwardIcon className="size-4" data-icon />
                             </Button>
                         </div>
                     </div>
@@ -173,7 +177,7 @@ export const Dashboard = () => {
                         <p className="text-xs font-semibold uppercase tracking-[0.1em] text-quaternary">Pipeline</p>
                         <div className="mt-3 space-y-3">
                             {[
-                                { label: "Live on your platform", value: stats.published, tone: "bg-[#6ce9a6]" },
+                                { label: "Live", value: stats.published, tone: "bg-[#6ce9a6]" },
                                 { label: "Scheduled", value: stats.scheduled, tone: "bg-[#84caff]" },
                                 { label: "Drafts", value: stats.drafts, tone: "bg-white/60" },
                                 { label: "Recycled this cycle", value: stats.recycled, tone: "bg-[#fdb022]" },
@@ -203,7 +207,7 @@ export const Dashboard = () => {
                 <StatCard
                     label="Published posts"
                     value={stats.published}
-                    icon={BookOpen01}
+                    icon={MenuBookIcon}
                     tone="brand"
                     trend={{ value: `+${totalPublished} in ${range}d`, positive: true }}
                     spark={data.trend.slice(-10).map((day) => day.published + 1)}
@@ -211,7 +215,7 @@ export const Dashboard = () => {
                 <StatCard
                     label="Total views"
                     value={formatNumber(stats.views)}
-                    icon={Eye}
+                    icon={VisibilityIcon}
                     tone="blue"
                     trend={{ value: "+12.4%", positive: true }}
                     spark={data.trend.slice(-10).map((day) => day.views)}
@@ -219,15 +223,15 @@ export const Dashboard = () => {
                 <StatCard
                     label="Recycled by policy"
                     value={stats.recycled}
-                    icon={ClockRewind}
+                    icon={HistoryIcon}
                     tone="orange"
                     trend={{ value: `${recycledShare}% of library`, positive: true }}
                     spark={data.trend.slice(-10).map((day) => day.recycled + 1)}
                 />
                 <StatCard
-                    label="Linked platforms"
+                    label="Linked applications"
                     value={stats.linkedApps}
-                    icon={Globe01}
+                    icon={LanguageIcon}
                     tone="teal"
                     hint={`${stats.activeKeys} active API key(s)`}
                     trend={{ value: stats.needsAttention ? `${stats.needsAttention} need attention` : "All healthy", positive: !stats.needsAttention }}
@@ -268,7 +272,7 @@ export const Dashboard = () => {
                                 <span className="font-semibold text-primary">{totalRecycled}</span>
                             </span>
                             <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-success-50 px-2 py-0.5 font-medium text-success-700">
-                                <TrendUp01 className="size-3.5" /> Engagement holding
+                                <TrendingUpIcon className="size-3.5" /> Engagement holding
                             </span>
                         </div>
                         <div className="h-64 w-full">
@@ -392,7 +396,7 @@ export const Dashboard = () => {
                             onClick={() => navigate("/my-blogs")}
                             className="inline-flex items-center gap-1 text-xs font-semibold text-brand-secondary hover:text-brand-secondary_hover"
                         >
-                            Manage posts <ArrowUpRight className="size-3.5" />
+                            Manage posts <ArrowOutwardIcon className="size-3.5" />
                         </button>
                     </div>
                 </Card>
@@ -401,7 +405,7 @@ export const Dashboard = () => {
                     <CardHeader title="Automation activity" subtitle="Latest events" />
                     <ul className="max-h-[360px] divide-y divide-border-secondary overflow-y-auto">
                         {data.activity.map((item) => {
-                            const Icon = activityIcon[item.kind] ?? ActivityHeart;
+                            const Icon = activityIcon[item.kind] ?? MonitorHeartIcon;
                             return (
                                 <li key={item.id} className="flex gap-3 px-5 py-3">
                                     <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-secondary text-fg-secondary">
@@ -431,20 +435,20 @@ export const Dashboard = () => {
                         }
                     />
                     <div className="overflow-x-auto">
-                        <table className="w-full min-w-[560px] text-left">
-                            <thead>
-                                <tr className="border-b border-secondary text-xs uppercase tracking-wide text-quaternary">
-                                    <th className="px-5 py-2.5 font-medium">Post</th>
-                                    <th className="px-3 py-2.5 font-medium">Status</th>
-                                    <th className="px-3 py-2.5 font-medium">Views</th>
-                                    <th className="px-3 py-2.5 font-medium">Recycle</th>
+                        <Table className="w-full min-w-[560px] text-left" size="small">
+                            <TableHead>
+                                <TableRow className="border-b border-secondary text-xs uppercase tracking-wide text-quaternary">
+                                    <TableCell component="th" className="font-medium" sx={{ px: 20.0, py: 10.0 }}>Post</TableCell>
+                                    <TableCell component="th" className="font-medium" sx={{ px: 12.0, py: 10.0 }}>Status</TableCell>
+                                    <TableCell component="th" className="font-medium" sx={{ px: 12.0, py: 10.0 }}>Views</TableCell>
+                                    <TableCell component="th" className="font-medium" sx={{ px: 12.0, py: 10.0 }}>Recycle</TableCell>
                                     <th className="px-5 py-2.5" />
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-border-secondary">
+                                </TableRow>
+                            </TableHead>
+                            <TableBody className="divide-y divide-border-secondary">
                                 {data.recentPosts.map((post) => (
-                                    <tr key={post.id} className="group hover:bg-primary_hover">
-                                        <td className="px-5 py-3">
+                                    <TableRow key={post.id} className="group hover:bg-primary_hover">
+                                        <TableCell sx={{ px: 20.0, py: 12.0 }}>
                                             <div className="flex items-center gap-2.5">
                                                 <span className={cx("size-8 shrink-0 rounded-md", coverGradients[post.cover] ?? coverGradients.violet)} />
                                                 <div className="min-w-0">
@@ -454,28 +458,28 @@ export const Dashboard = () => {
                                                     </p>
                                                 </div>
                                             </div>
-                                        </td>
-                                        <td className="px-3 py-3">
+                                        </TableCell>
+                                        <TableCell sx={{ px: 12.0, py: 12.0 }}>
                                             <StatusPill status={post.status} />
-                                        </td>
-                                        <td className="px-3 py-3 text-sm text-secondary">{formatNumber(post.views)}</td>
-                                        <td className="px-3 py-3 text-sm text-tertiary">
+                                        </TableCell>
+                                        <TableCell className="text-sm text-secondary" sx={{ px: 12.0, py: 12.0 }}>{formatNumber(post.views)}</TableCell>
+                                        <TableCell className="text-sm text-tertiary" sx={{ px: 12.0, py: 12.0 }}>
                                             {post.unpublish_at ? `${post.days_left}d` : "—"}
-                                        </td>
-                                        <td className="px-5 py-3 text-right">
+                                        </TableCell>
+                                        <TableCell className="text-right" sx={{ px: 20.0, py: 12.0 }}>
                                             <button
                                                 type="button"
                                                 aria-label={`Open ${post.title}`}
                                                 onClick={() => navigate(`/my-blogs?focus=${post.id}`)}
                                                 className="rounded-md p-1.5 text-fg-quaternary opacity-0 transition hover:bg-primary_hover hover:text-fg-secondary group-hover:opacity-100"
                                             >
-                                                <ArrowUpRight className="size-4" />
+                                                <ArrowOutwardIcon className="size-4" />
                                             </button>
-                                        </td>
-                                    </tr>
+                                        </TableCell>
+                                    </TableRow>
                                 ))}
-                            </tbody>
-                        </table>
+                            </TableBody>
+                        </Table>
                     </div>
                 </Card>
 
@@ -489,11 +493,11 @@ export const Dashboard = () => {
                                 className="flex w-full items-center gap-3 rounded-xl border border-secondary p-3 text-left transition hover:border-brand-200 hover:bg-brand-primary_alt/40"
                             >
                                 <span className={cx("flex size-9 items-center justify-center rounded-lg", tones.orange.icon)}>
-                                    <RefreshCw03 className="size-4.5" />
+                                    <RefreshIcon className="size-4.5" />
                                 </span>
                                 <div className="min-w-0 flex-1">
                                     <p className="text-sm font-semibold text-primary">Recycle period</p>
-                                    <p className="text-xs text-tertiary">Posts leave your platform after this window</p>
+                                    
                                 </div>
                                 <span className="rounded-lg bg-warning-50 px-2 py-1 text-xs font-semibold text-warning-700">{period} days</span>
                             </button>
@@ -503,13 +507,13 @@ export const Dashboard = () => {
                                 className="flex w-full items-center gap-3 rounded-xl border border-secondary p-3 text-left transition hover:border-brand-200 hover:bg-brand-primary_alt/40"
                             >
                                 <span className={cx("flex size-9 items-center justify-center rounded-lg", tones.brand.icon)}>
-                                    <User01 className="size-4.5" />
+                                    <PersonIcon className="size-4.5" />
                                 </span>
                                 <div className="min-w-0 flex-1">
                                     <p className="text-sm font-semibold text-primary">Your account</p>
                                     <p className="truncate text-xs text-tertiary">{data.user.email}</p>
                                 </div>
-                                <ArrowRight className="size-4 text-fg-quaternary" />
+                                <ArrowForwardIcon className="size-4 text-fg-quaternary" />
                             </button>
                             <button
                                 type="button"
@@ -517,13 +521,13 @@ export const Dashboard = () => {
                                 className="flex w-full items-center gap-3 rounded-xl border border-secondary p-3 text-left transition hover:border-brand-200 hover:bg-brand-primary_alt/40"
                             >
                                 <span className={cx("flex size-9 items-center justify-center rounded-lg", tones.teal.icon)}>
-                                    <Server01 className="size-4.5" />
+                                    <DnsIcon className="size-4.5" />
                                 </span>
                                 <div className="min-w-0 flex-1">
                                     <p className="text-sm font-semibold text-primary">MCP servers</p>
                                     <p className="text-xs text-tertiary">{stats.mcpServers} enabled</p>
                                 </div>
-                                <ArrowRight className="size-4 text-fg-quaternary" />
+                                <ArrowForwardIcon className="size-4 text-fg-quaternary" />
                             </button>
                             <button
                                 type="button"
@@ -531,7 +535,7 @@ export const Dashboard = () => {
                                 className="flex w-full items-center gap-3 rounded-xl border border-secondary p-3 text-left transition hover:border-brand-200 hover:bg-brand-primary_alt/40"
                             >
                                 <span className={cx("flex size-9 items-center justify-center rounded-lg", tones.blue.icon)}>
-                                    <Key01 className="size-4.5" />
+                                    <VpnKeyIcon className="size-4.5" />
                                 </span>
                                 <div className="min-w-0 flex-1">
                                     <p className="text-sm font-semibold text-primary">API recycle period</p>
@@ -547,28 +551,29 @@ export const Dashboard = () => {
                     <Card className="overflow-hidden">
                         <div className="bg-secondary_alt p-4">
                             <div className="flex items-center gap-2">
-                                <Calendar className="size-4 text-[#079455]" />
-                                <p className="text-sm font-semibold text-[#067647]">Next platform purge</p>
+                                <CalendarMonthIcon className="size-4 text-[#079455]" />
+                                <p className="text-sm font-semibold text-[#067647]">Next recycle</p>
                             </div>
                             <p className="mt-1 text-2xl font-semibold text-[#054f31]">
                                 {nextDue ? formatDate(nextDue.unpublish_at) : "Nothing scheduled"}
                             </p>
                             <p className="mt-0.5 text-xs text-[#067647]/80">
-                                {nextDue ? `“${nextDue.title}” leaves the platform` : "Publish a post to start the clock"}
+                                {nextDue ? `“${nextDue.title}” is recycled` : "Nothing scheduled"}
                             </p>
                         </div>
                         <div className="flex items-center justify-between px-4 py-3">
-                            <div className="flex items-center gap-2">
-                                {["WordPress", "Medium", "Dev.to", "LinkedIn"].map((platform) => (
-                                    <PlatformBadge key={platform} platform={platform} size="sm" />
-                                ))}
-                            </div>
+                            <Chip
+                                size="small"
+                                variant="outlined"
+                                label={`${stats.linkedApps} linked`}
+                                onClick={() => navigate("/linked-applications")}
+                            />
                             <button
                                 type="button"
                                 onClick={() => navigate("/linked-applications")}
                                 className="inline-flex items-center gap-1 text-xs font-semibold text-brand-secondary"
                             >
-                                Apps <ArrowUpRight className="size-3.5" />
+                                Apps <ArrowOutwardIcon className="size-3.5" />
                             </button>
                         </div>
                     </Card>
@@ -576,7 +581,7 @@ export const Dashboard = () => {
             </div>
 
             <p className="flex items-center justify-center gap-1.5 pb-2 text-xs text-quaternary">
-                <DotsVertical className="size-3.5 rotate-90" />
+                <MoreVertIcon className="size-3.5 rotate-90" />
                 Data refreshes on every visit · recycle sweep runs server-side every 60 seconds
             </p>
 

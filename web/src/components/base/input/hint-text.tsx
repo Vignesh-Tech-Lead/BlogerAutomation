@@ -1,41 +1,25 @@
-"use client";
+import { type ReactNode } from "react";
 
-import type { ReactNode, Ref } from "react";
-import type { TextProps as AriaTextProps } from "react-aria-components";
-import { Text as AriaText } from "react-aria-components";
-import { cx } from "@/utils/cx";
-
-interface HintTextProps extends AriaTextProps {
-    /** Indicates that the hint text is an error message. */
-    isInvalid?: boolean;
-    /** Ref to the underlying text element. */
-    ref?: Ref<HTMLElement>;
-    /** Controls the hint's text size; `sm` renders it one step smaller. The text also shrinks automatically inside a small input field. */
-    size?: "sm" | "md";
-    /** The helper text, or the error message when `isInvalid` is set. */
+/** Helper or error text under a field, styled to match MUI's FormHelperText. */
+export const HintText = ({
+    children,
+    isInvalid,
+    size = "md",
+    className,
+}: {
     children: ReactNode;
-}
-
-export const HintText = ({ isInvalid, className, size = "md", ...props }: HintTextProps) => {
-    return (
-        <AriaText
-            {...props}
-            slot={isInvalid ? "errorMessage" : "description"}
-            className={cx(
-                "text-sm text-tertiary",
-
-                // Size
-                size === "sm" && "text-xs",
-                "in-data-[input-size=sm]:text-xs",
-
-                // Invalid state
-                isInvalid && "text-error-primary",
-                "group-invalid:text-error-primary",
-
-                className,
-            )}
-        />
-    );
-};
-
-HintText.displayName = "HintText";
+    isInvalid?: boolean;
+    size?: "sm" | "md";
+    className?: string;
+}) => (
+    <p
+        className={[
+            "mt-1",
+            size === "sm" ? "text-[11px]" : "text-xs",
+            isInvalid ? "text-[#b42318]" : "text-[#667085]",
+            className ?? "",
+        ].join(" ")}
+    >
+        {children}
+    </p>
+);

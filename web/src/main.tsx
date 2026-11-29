@@ -4,13 +4,16 @@ import { BrowserRouter } from "react-router-dom";
 
 import "@/styles/globals.css";
 import { App, AppRoutes } from "@/App";
+import { MuiProvider } from "@/theme/MuiProvider";
 
 createRoot(document.getElementById("root")!).render(
     <StrictMode>
-        <BrowserRouter>
-            <App>
-                <AppRoutes />
-            </App>
-        </BrowserRouter>
+        <MuiProvider>
+            <BrowserRouter>
+                <App>
+                    <AppRoutes />
+                </App>
+            </BrowserRouter>
+        </MuiProvider>
     </StrictMode>,
 );
