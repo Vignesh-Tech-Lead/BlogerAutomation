@@ -64,8 +64,10 @@ global 30-day timer:
 | **Linked Application** | Each application is configured by hand with three fields — **name**, **URL** and **API key** (stored hashed, shown only as a masked hint). No provider catalogue or suggestions. Per-application auto-publish toggle, edit, “send test post”, remove. |
 | **Settings → Account** | Editable display name, member-since / last sign-in, a pointer to Supabase for password resets, and an invite form listing pending invites. |
 | **Settings → API recycle period** | Day slider + presets + numeric input, auto-recycle switch, grace period, **live schedule preview table** (removal date + days left for each live post), and instant re-stamping of live posts on save. |
+| **Editing** | A saved draft opens at `/blogs/:id/edit` in the full-page composer — same editor, same toolbar, nothing lost — and saves back to the same post. (The old in-dialog editor mounted before the post's text arrived, which left the document empty and unwritable.) |
 | **Settings → MCP servers** | The workspace's own MCP endpoint with a copy-ready URL and the exact ChatGPT steps, the list of apps currently authorised (disconnect any), plus registration of other HTTP/SSE/stdio servers. |
 | **Settings → API keys** | Create with scopes **and a rotation period** (week / month / 3 months / 6 months / year / never), one-time secret reveal, rotate (restarts the key's own window), revoke. Each key shows its window, created date and either its next rotation with days left or “never expires”. A workspace default decides what a new key gets. API keys authenticate real requests (`x-api-key`). |
+| **Scheduling** | **Publish later** in the composer and on any draft: a calendar day + time (with one-click presets), a cancel that returns the post to a plain draft, and **publish now** to override a future date. Scheduled posts show when they go out; the sweep that publishes them runs on every read plus the nightly cron, so a missed minute is harmless. |
 | **Create blog** | A dedicated page (not a dialog) at `/blogs/new`: title, Plate rich-text editor with a two-row document toolbar (block style, font family and size, bold/italic/underline/strike/inline code/highlight; alignment, lists, quote, link, divider, code block, table), summary, category, tags, plus *Save draft* / *Publish*. The editor stores Markdown, so published content stays plain text. Every font family in the toolbar loads from Google Fonts on demand (`web/src/lib/fonts.ts`), so the chosen face is the face shown; tables render as real `<table>/<tbody>/<tr>/<th>/<td>` with hairline borders and a header row, and a row/column menu follows the caret.
 | **Extras** | Toasts (Sonner), skeleton loaders, empty states, responsive down to mobile, settings audit trail + activity log. |
 
@@ -203,6 +205,7 @@ GET/PUT  /settings/publish · GET /settings/publish/preview?days=N   (publishing
 GET  /settings/endpoint                                            (hosting + MCP URL)
 GET/POST /settings/api-keys · POST /settings/api-keys/:id/rotate · DELETE /settings/api-keys/:id
 PUT  /settings/api-keys/rotation                 (window for new keys: 1w · 1m · 3m · 6m · 1y · never)
+POST /posts/:id/schedule · DELETE /posts/:id/schedule · POST /posts/:id/publish-now   (publish later)
 GET/POST /settings/mcp · PATCH/DELETE /settings/mcp/:id · POST /settings/mcp/:id/ping
 GET/POST /settings/mcp/oauth-clients · DELETE /settings/mcp/oauth-clients/:clientId   (hand-made OAuth clients)
 DELETE /settings/mcp/clients/:id                                 (disconnect an OAuth-connected app)
@@ -262,6 +265,10 @@ The endpoint implements just enough of an OAuth 2.1 authorization server to sati
 | `GET/POST /api/oauth/authorize` | consent page (sends you to `/login?next=…` if signed out) |
 | `POST /api/oauth/token` | authorization code + PKCE, and refresh-token rotation |
 | `POST /api/oauth/revoke` | revoke an access or refresh token |
+
+The MCP server exposes the same scheduling (`schedule_post`, `cancel_schedule`), and
+`publish_post` and the scheduled sweep share one implementation (`publishScheduledPost`),
+so a post published from a chat, from the composer or by its own date behaves identically.
 
 Access tokens (`bf_mcp_…`) last an hour, refresh tokens (`bf_ref_…`) 90 days and are rotated
 on every use; authorization codes (`bf_code_…`) last 10 minutes and are single-use. Only

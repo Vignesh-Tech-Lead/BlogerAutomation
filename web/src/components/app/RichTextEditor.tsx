@@ -1,6 +1,8 @@
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
+import Divider from "@mui/material/Divider";
+import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import Popover from "@mui/material/Popover";
 import TextField from "@mui/material/TextField";
@@ -31,7 +33,16 @@ import { LinkPlugin } from "@platejs/link/react";
 import { toggleList } from "@platejs/list";
 import { ListPlugin } from "@platejs/list/react";
 import { MarkdownPlugin, convertNodesDeserialize, convertNodesSerialize, remarkMdx } from "@platejs/markdown";
-import { deleteColumn, deleteRow, deleteTable, insertTable, insertTableColumn, insertTableRow } from "@platejs/table";
+import {
+    deleteColumn,
+    deleteRow,
+    deleteTable,
+    insertTable,
+    insertTableColumn,
+    insertTableRow,
+    mergeTableCells,
+    splitTableCell,
+} from "@platejs/table";
 import { TableCellHeaderPlugin, TableCellPlugin, TablePlugin, TableProvider, TableRowPlugin, useTableElement } from "@platejs/table/react";
 import type { Value } from "platejs";
 import { Plate, PlateContent, PlateElement, useEditorRef, useEditorSelector, useElement, usePlateEditor, useSelected } from "platejs/react";
@@ -347,16 +358,12 @@ const Toolbar = () => {
                 >
                     <DataObjectIcon fontSize="small" />
                 </ToolButton>
-                <ToolButton
-                    label="Table"
-                    active={state.inTable}
-                    onClick={() => {
-                        insertTable(editor, { rowCount: 3, colCount: 3 });
+                <TablePicker
+                    onPick={(rows, cols) => {
+                        insertTable(editor, { rowCount: rows, colCount: cols });
                         editor.tf.focus();
                     }}
-                >
-                    <TableChartIcon fontSize="small" />
-                </ToolButton>
+                />
             </Box>
         </Box>
     );
@@ -433,13 +440,94 @@ const TableCellElement = (props: React.ComponentProps<typeof PlateElement>) => {
     );
 };
 
-/** Row/column menu shown while the caret is inside a table. */
+/**
+ * Table picker: a grid of squares, like a word processor. Clicking one inserts a
+ * table of that size, so nobody has to know any markup.
+ */
+const TablePicker = ({ onPick }: { onPick: (rows: number, cols: number) => void }) => {
+    const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+    const [hover, setHover] = useState({ rows: 0, cols: 0 });
+    const size = 8;
+
+    return (
+        <>
+            <ToolButton label="Insert table" active={Boolean(anchor)} onClick={() => undefined}>
+                <span
+                    onClick={(event) => {
+                        setHover({ rows: 0, cols: 0 });
+                        setAnchor(event.currentTarget as HTMLElement);
+                    }}
+                    style={{ display: "flex" }}
+                >
+                    <TableChartIcon fontSize="small" />
+                </span>
+            </ToolButton>
+            <Popover
+                open={Boolean(anchor)}
+                anchorEl={anchor}
+                onClose={() => setAnchor(null)}
+                anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+            >
+                <Box sx={{ p: 1.5 }}>
+                    <Typography variant="caption" sx={{ color: "#667085", display: "block", mb: 1 }}>
+                        {hover.rows ? `${hover.rows} × ${hover.cols}` : "Drag to choose a size"}
+                    </Typography>
+                    <Box
+                        sx={{ display: "grid", gridTemplateColumns: `repeat(${size}, 18px)`, gap: "2px" }}
+                        onMouseLeave={() => setHover({ rows: 0, cols: 0 })}
+                    >
+                        {Array.from({ length: size * size }).map((_, index) => {
+                            const row = Math.floor(index / size) + 1;
+                            const col = (index % size) + 1;
+                            const on = row <= hover.rows && col <= hover.cols;
+                            return (
+                                <Box
+                                    key={index}
+                                    component="button"
+                                    type="button"
+                                    aria-label={`${row} by ${col}`}
+                                    onMouseEnter={() => setHover({ rows: row, cols: col })}
+                                    onClick={() => {
+                                        onPick(row, col);
+                                        setAnchor(null);
+                                    }}
+                                    sx={{
+                                        width: 18,
+                                        height: 18,
+                                        p: 0,
+                                        cursor: "pointer",
+                                        border: "1px solid",
+                                        borderColor: on ? "#1f2933" : "#d0d5dd",
+                                        bgcolor: on ? "#1f2933" : "#fff",
+                                    }}
+                                />
+                            );
+                        })}
+                    </Box>
+                </Box>
+            </Popover>
+        </>
+    );
+};
+
+/**
+ * The table controls, shown while the caret is inside a table.
+ *
+ * A table is edited like a document table: add or remove a row or column, merge
+ * the cells you have selected, split a merged cell, or delete the table. Adding a
+ * row or a column also puts the caret in the new cell, so the next thing typed
+ * lands where the person is looking.
+ */
 const TableMenu = () => {
     const editor = useEditorRef();
     const inTable = useEditorSelector(
         (editor) => Boolean(editor.api.above({ match: { type: editor.getType("table") } })),
         [],
     );
+    const selection = useEditorSelector((editor) => {
+        const cells = editor.api.above({ match: { type: editor.getType("td") || editor.getType("th") } });
+        return Boolean(cells);
+    }, []);
     if (!inTable) return null;
 
     const run = (action: () => void) => {
@@ -449,34 +537,47 @@ const TableMenu = () => {
 
     return (
         <Box
-            className="mt-1"
             sx={{
                 display: "flex",
                 flexWrap: "wrap",
                 alignItems: "center",
                 gap: 0.5,
-                border: "1px solid #e4e7ec",
+                borderTop: "1px solid #e4e7ec",
                 bgcolor: "#f9fafb",
-                px: 1,
-                py: 0.5,
+                px: 1.5,
+                py: 0.75,
             }}
         >
             <Typography variant="caption" sx={{ color: "#667085", mr: 1 }}>
                 Table
             </Typography>
-            <Button size="small" onClick={() => run(() => insertTableRow(editor))}>
-                Row below
+            <Button size="small" onClick={() => run(() => insertTableRow(editor))} sx={{ textTransform: "none" }}>
+                Add row
             </Button>
-            <Button size="small" onClick={() => run(() => deleteRow(editor))}>
-                Delete row
+            <Button size="small" onClick={() => run(() => insertTableColumn(editor))} sx={{ textTransform: "none" }}>
+                Add column
             </Button>
-            <Button size="small" onClick={() => run(() => insertTableColumn(editor))}>
-                Column right
+            <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
+            <Button size="small" onClick={() => run(() => deleteRow(editor))} sx={{ textTransform: "none", color: "#475467" }}>
+                Remove row
             </Button>
-            <Button size="small" onClick={() => run(() => deleteColumn(editor))}>
-                Delete column
+            <Button size="small" onClick={() => run(() => deleteColumn(editor))} sx={{ textTransform: "none", color: "#475467" }}>
+                Remove column
             </Button>
-            <Button size="small" onClick={() => run(() => deleteTable(editor))}>
+            <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
+            <Button
+                size="small"
+                disabled={!selection}
+                onClick={() => run(() => mergeTableCells(editor))}
+                sx={{ textTransform: "none", color: "#475467" }}
+            >
+                Merge cells
+            </Button>
+            <Button size="small" onClick={() => run(() => splitTableCell(editor))} sx={{ textTransform: "none", color: "#475467" }}>
+                Split cell
+            </Button>
+            <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
+            <Button size="small" onClick={() => run(() => deleteTable(editor))} sx={{ textTransform: "none", color: "#b42318" }}>
                 Delete table
             </Button>
         </Box>
@@ -550,35 +651,45 @@ const plugins = [
     markdown,
 ];
 
-export const RichTextEditor = ({
+/**
+ * The writing surface.
+ *
+ * Documents are edited visually: no Markdown, no tags, no syntax. A toolbar
+ * control switches to the Markdown source when someone actually wants it
+ * (an imported table, a fenced block), and switching back re-renders it.
+ *
+ * The editor is only mounted once the document has been read, because Plate
+ * builds its value when it is created: mounting it empty and filling the
+ * `value` prop afterwards leaves a blank, unwritable document — which is why a
+ * saved draft could not be edited again.
+ */
+const EditorSurface = ({
     id,
     value,
     onChange,
-    placeholder = "Start writing…",
-    readOnly = false,
-    ref,
+    placeholder,
+    readOnly,
+    handleRef,
 }: {
     id?: string;
     value: string;
     onChange: (markdown: string) => void;
-    placeholder?: string;
-    readOnly?: boolean;
-    ref?: Ref<RichTextHandle>;
+    placeholder: string;
+    readOnly: boolean;
+    handleRef?: Ref<RichTextHandle>;
 }) => {
     const editor = usePlateEditor(
         {
             plugins,
             value: (editor) => editor.getApi(MarkdownPlugin).markdown.deserialize(value || "") as Value,
         },
+        // One editor per document: `value` here is the text at mount, and later
+        // edits come back through onChange, so it must not remount per keystroke.
         [],
     );
 
-    useEffect(() => {
-        loadDefaultFonts();
-    }, []);
-
     useImperativeHandle(
-        ref,
+        handleRef,
         () => ({
             getMarkdown: () => editor.getApi(MarkdownPlugin).markdown.serialize(),
             focus: () => editor.tf.focus(),
@@ -602,12 +713,127 @@ export const RichTextEditor = ({
                     placeholder={placeholder}
                     className={cx(
                         "plate-content min-h-[480px] w-full px-6 py-5 text-[15px] leading-7 text-[#1f2933] outline-none",
-                        "data-[placeholder]:before:text-[#98a2b3]",
+                        "data-[placeholder]:before:text-[#98a3b3]",
                     )}
                 />
                 {readOnly ? null : <TableMenu />}
             </div>
         </Plate>
+    );
+};
+
+/** The Markdown source, for the rare edit the toolbar cannot express. */
+const SourceView = ({ value, onChange }: { value: string; onChange: (markdown: string) => void }) => (
+    <Box sx={{ border: "1px solid #e4e7ec", bgcolor: "#fff" }}>
+        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", px: 1.5, py: 0.75, borderBottom: "1px solid #e4e7ec", bgcolor: "#f9fafb" }}>
+            <Typography variant="caption" sx={{ color: "#667085" }}>
+                Markdown source — edits appear in the visual editor when you switch back.
+            </Typography>
+        </Box>
+        <Box
+            component="textarea"
+            aria-label="Post content in Markdown"
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            spellCheck={false}
+            sx={{
+                display: "block",
+                width: "100%",
+                minHeight: 480,
+                border: 0,
+                outline: "none",
+                resize: "vertical",
+                p: 2.5,
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                fontSize: 13,
+                lineHeight: 1.7,
+                color: "#1f2933",
+                bgcolor: "#fff",
+            }}
+        />
+    </Box>
+);
+
+export const RichTextEditor = ({
+    id,
+    value,
+    onChange,
+    placeholder = "Start writing…",
+    readOnly = false,
+    ref,
+}: {
+    id?: string;
+    value: string;
+    onChange: (markdown: string) => void;
+    placeholder?: string;
+    readOnly?: boolean;
+    ref?: Ref<RichTextHandle>;
+}) => {
+    const [wantsSource, setWantsSource] = useState(false);
+    // The document the visual editor was created from. Changing it means a
+    // different document, which needs a new editor (Plate builds its value once,
+    // when it mounts), so `generation` remounts it.
+    const [mounted, setMounted] = useState<string | null>(null);
+    const [generation, setGeneration] = useState(0);
+
+    useEffect(() => {
+        loadDefaultFonts();
+    }, []);
+
+    // A document that arrives after mount (the usual path: the post is fetched,
+    // then rendered) is adopted once; edits afterwards flow through onChange.
+    useEffect(() => {
+        if (mounted === null && !wantsSource) setMounted(value);
+    }, [mounted, value, wantsSource]);
+
+    if (readOnly) {
+        return (
+            <EditorSurface
+                id={id}
+                value={value}
+                onChange={() => undefined}
+                placeholder=""
+                readOnly
+                handleRef={ref}
+            />
+        );
+    }
+
+    return (
+        <Box>
+            <Box sx={{ display: "flex", justifyContent: "flex-end", mb: 0.75 }}>
+                <Button
+                    size="small"
+                    onClick={() => {
+                        // Coming back from the source view: adopt what was typed
+                        // there by rebuilding the visual document.
+                        if (wantsSource) {
+                            setMounted(value);
+                            setGeneration((current) => current + 1);
+                        }
+                        setWantsSource((current) => !current);
+                    }}
+                    sx={{ textTransform: "none", fontWeight: 600, color: "#475467" }}
+                >
+                    {wantsSource ? "Visual editor" : "Markdown"}
+                </Button>
+            </Box>
+            {wantsSource ? (
+                <SourceView value={value} onChange={onChange} />
+            ) : mounted === null ? (
+                <Box sx={{ border: "1px solid #e4e7ec", bgcolor: "#fff", minHeight: 480 }} />
+            ) : (
+                <EditorSurface
+                    key={generation}
+                    id={id}
+                    value={mounted}
+                    onChange={onChange}
+                    placeholder={placeholder}
+                    readOnly={false}
+                    handleRef={ref}
+                />
+            )}
+        </Box>
     );
 };
 

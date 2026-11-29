@@ -70,6 +70,9 @@ export type Post = {
     recycled_at: string | null;
     sync_platforms: string[];
     days_left: number | null;
+    scheduled_at: string | null;
+    /** Milliseconds until a scheduled post goes out (negative once due). */
+    scheduled_in_ms: number | null;
 };
 
 /** One attempt to put a post on a linked application. */
@@ -324,6 +327,11 @@ export const api = {
     updatePost: (id: string, body: Partial<Post>) => request<{ post: Post }>(`/posts/${id}`, { method: "PUT", body: JSON.stringify(body) }),
     /** Publish locally and push to every application set to receive posts. */
     publishPost: (id: string) => request<{ post: Post; publish: PublishReport }>(`/posts/${id}/publish`, { method: "POST" }),
+    /** Keep the draft and publish it when the date arrives. */
+    schedulePost: (id: string, scheduledAt: string) =>
+        request<{ post: Post }>(`/posts/${id}/schedule`, { method: "POST", body: JSON.stringify({ scheduled_at: scheduledAt }) }),
+    cancelSchedule: (id: string) => request<{ post: Post }>(`/posts/${id}/schedule`, { method: "DELETE" }),
+    publishNow: (id: string) => request<{ post: Post }>(`/posts/${id}/publish-now`, { method: "POST" }),
     /** Send this post to one application now. */
     sendToApplication: (postId: string, appId: string) =>
         request<{ result: PublishAttempt; publish: PublishRecord[] }>(`/posts/${postId}/publish/${appId}`, { method: "POST" }),

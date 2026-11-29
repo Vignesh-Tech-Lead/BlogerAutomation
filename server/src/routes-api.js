@@ -5,9 +5,11 @@ import { APPLICATION_LIBRARY, FOREM_ACCEPT, libraryEntry } from "./library.js";
 import { appApiForKey, normaliseBaseUrl, testApplication, unpublishArticle } from "./forem.js";
 import {
     publishPostToApplications,
+    publishScheduledPost,
     publishStatus,
     pushToApplication,
     refreshSyncPlatforms,
+    runScheduledPublishes,
     unpublishFromTargets,
 } from "./publishing.js";
 import {
@@ -52,7 +54,18 @@ const serializePost = (post) => ({
     tags: parseTags(post.tags),
     sync_platforms: parseTags(post.sync_platforms),
     days_left: daysLeftUntil(post.unpublish_at),
+    // Milliseconds until it goes out, for the "publishing in …" line.
+    scheduled_in_ms: post.status === "scheduled" && post.scheduled_at ? new Date(post.scheduled_at).getTime() - Date.now() : null,
 });
+
+/** A future timestamp, or a 400 that says what is wrong with it. */
+function scheduledTime(value) {
+    if (!value) throw httpError(400, "Pick a date and time to publish.");
+    const when = new Date(value);
+    if (Number.isNaN(when.getTime())) throw httpError(400, "That date could not be read.");
+    if (when.getTime() < Date.now() - 60_000) throw httpError(400, "Pick a time in the future.");
+    return when.toISOString();
+}
 
 async function getPostOrThrow(userId, id) {
     const rows = await sql`SELECT * FROM posts WHERE user_id = ${userId} AND id = ${id} LIMIT 1`;
@@ -71,6 +84,7 @@ api.get(
     "/overview",
     asyncRoute(async (req, res) => {
         const userId = req.user.id;
+        await runScheduledPublishes(userId);
         await backfillRecycleDates(userId);
         const sweep = await runRecycleSweep(userId);
         const settings = await getApiSettings(userId);
@@ -170,6 +184,7 @@ api.get(
     "/posts",
     asyncRoute(async (req, res) => {
         const userId = req.user.id;
+        await runScheduledPublishes(userId);
         await runRecycleSweep(userId);
         const { status, search, category } = req.query;
 
@@ -249,6 +264,10 @@ api.put(
                 category = ${data.category}, tags = ${data.tags}, cover = ${data.cover}, word_count = ${data.word_count},
                 updated_at = ${nowIso()}
             WHERE id = ${current.id} AND user_id = ${userId}`;
+        // A recycled post stays recycled until it is restored; an edit is not a publish.
+        if (current.status === "recycled") {
+            await sql`UPDATE posts SET status = 'draft', recycled_at = NULL WHERE id = ${current.id} AND user_id = ${userId}`;
+        }
         res.json({ post: serializePost(await getPostOrThrow(userId, current.id)) });
     }),
 );
@@ -271,7 +290,7 @@ api.post(
 
         await sql`
             UPDATE posts SET status = 'published', published_at = ${now}, unpublish_at = ${unpublishAt},
-                recycled_at = NULL, sync_platforms = ${accepted.join(",")}, updated_at = ${now}
+                recycled_at = NULL, scheduled_at = NULL, sync_platforms = ${accepted.join(",")}, updated_at = ${now}
             WHERE id = ${post.id}`;
         await logActivity(
             userId,
@@ -288,6 +307,50 @@ api.post(
             post: serializePost(await getPostOrThrow(userId, post.id)),
             publish: { results: report.results, synced: report.synced, failed: report.failed },
         });
+    }),
+);
+
+/** Schedule: keep the draft, publish it when the date arrives. */
+api.post(
+    "/posts/:id/schedule",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const post = await getPostOrThrow(userId, req.params.id);
+        if (post.status === "published") throw httpError(400, "This post is already published.");
+        if (post.status === "recycled") throw httpError(400, "Restore the post to drafts before scheduling it.");
+        const when = scheduledTime(req.body?.scheduled_at ?? req.body?.when);
+        await sql`
+            UPDATE posts SET status = 'scheduled', scheduled_at = ${when}, updated_at = ${nowIso()}
+            WHERE id = ${post.id} AND user_id = ${userId}`;
+        await logActivity(userId, "scheduled", `Scheduled “${post.title}” for ${new Date(when).toLocaleString()}.`, post.id);
+        res.json({ post: serializePost(await getPostOrThrow(userId, post.id)) });
+    }),
+);
+
+/** Cancel a schedule: back to a plain draft, nothing is sent. */
+api.delete(
+    "/posts/:id/schedule",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const post = await getPostOrThrow(userId, req.params.id);
+        if (post.status !== "scheduled") throw httpError(400, "That post is not scheduled.");
+        await sql`
+            UPDATE posts SET status = 'draft', scheduled_at = NULL, updated_at = ${nowIso()}
+            WHERE id = ${post.id} AND user_id = ${userId}`;
+        await logActivity(userId, "draft", `Cancelled the schedule for “${post.title}”.`, post.id);
+        res.json({ post: serializePost(await getPostOrThrow(userId, post.id)) });
+    }),
+);
+
+/** Publish one scheduled post right now, without waiting for its date. */
+api.post(
+    "/posts/:id/publish-now",
+    asyncRoute(async (req, res) => {
+        const userId = req.user.id;
+        const post = await getPostOrThrow(userId, req.params.id);
+        if (post.status === "published") throw httpError(400, "This post is already published.");
+        const { post: done } = await publishScheduledPost(userId, post);
+        res.json({ post: serializePost(await getPostOrThrow(userId, done.id)) });
     }),
 );
 

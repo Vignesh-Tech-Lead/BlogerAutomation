@@ -62,6 +62,26 @@ check "recycle date is 30 days out" 30 "$DELTA"
 LEFT=$(curl -s -b /tmp/u.txt $B/posts/$PID | jget 'j.post.days_left')
 check "days_left counts 30 days remaining" 30 "$LEFT"
 
+echo "== 7b. A stored draft can be reopened, edited and scheduled"
+DID=$(curl -s -b /tmp/u.txt -X POST $B/posts -H "$J" -d '{"title":"Draft to reopen","content":"Original body","category":"General","tags":["edit"]}' | jget 'j.post.id')
+check "the saved draft reads back with its body" "Original body" "$(curl -s -b /tmp/u.txt $B/posts/$DID | jget 'j.post.content')"
+EDIT=$(curl -s -b /tmp/u.txt -X PUT $B/posts/$DID -H "$J" -d '{"title":"Draft to reopen (edited)","content":"| Plan | Price |\n| --- | --- |\n| Basic | 10 |","tags":["edit","table"]}')
+check "editing it stores the new body" "Draft to reopen (edited)" "$(echo "$EDIT" | jget 'j.post.title')"
+check "the edit keeps a table intact" 1 "$(echo "$EDIT" | jget 'j.post.content' | grep -c '| Basic | 10 |')"
+check "a past date is refused" 400 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X POST $B/posts/$DID/schedule -H "$J" -d '{"scheduled_at":"2020-01-01T09:00:00Z"}')"
+SOON=$(node -e "console.log(new Date(Date.now()+2500).toISOString())")
+check "it can be scheduled" scheduled "$(curl -s -b /tmp/u.txt -X POST $B/posts/$DID/schedule -H "$J" -d "{\"scheduled_at\":\"$SOON\"}" | jget 'j.post.status')"
+check "a schedule can be cancelled" draft "$(curl -s -b /tmp/u.txt -X DELETE $B/posts/$DID/schedule | jget 'j.post.status')"
+curl -s -o /dev/null -b /tmp/u.txt -X POST $B/posts/$DID/schedule -H "$J" -d "{\"scheduled_at\":\"$SOON\"}"
+sleep 3
+check "a due schedule publishes by itself" published "$(curl -s -b /tmp/u.txt $B/posts | jget "j.posts.find(p=>p.id==='$DID').status")"
+SDID=$(curl -s -b /tmp/u.txt -X POST $B/posts -H "$J" -d '{"title":"Publish now test","content":"body"}' | jget 'j.post.id')
+curl -s -o /dev/null -b /tmp/u.txt -X POST $B/posts/$SDID/schedule -H "$J" -d "{\"scheduled_at\":\"$(node -e "console.log(new Date(Date.now()+86400000).toISOString())")\"}"
+check "publish-now overrides a future schedule" published "$(curl -s -b /tmp/u.txt -X POST $B/posts/$SDID/publish-now | jget 'j.post.status')"
+# Leave the workspace as section 8 expects: exactly one live post.
+curl -s -o /dev/null -b /tmp/u.txt -X DELETE $B/posts/$DID
+curl -s -o /dev/null -b /tmp/u.txt -X DELETE $B/posts/$SDID
+
 echo "== 8. Change recycle period to 5 days -> live post re-stamped"
 SAVE=$(curl -s -b /tmp/u.txt -X PUT $B/settings/publish -H "$J" -d '{"recycle_period_days":5,"auto_recycle_enabled":true,"grace_period_days":2}')
 check "one live post restamped" 1 "$(echo "$SAVE" | jget 'j.restamped')"

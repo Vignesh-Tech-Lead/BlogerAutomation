@@ -1,6 +1,7 @@
 import { sql } from "../../server/src/db.js";
 import { ensureSchemaOnce } from "../../server/src/schema.js";
 import { getApiSettings, runRecycleSweep } from "../../server/src/policy.js";
+import { runScheduledPublishes } from "../../server/src/publishing.js";
 
 /**
  * Scheduled recycle sweep, invoked by Vercel Cron (see vercel.json).
@@ -20,14 +21,16 @@ export default async function handler(req, res) {
         const users = await sql`SELECT id FROM users`;
         const results = [];
         for (const { id } of users) {
+            // Scheduled posts go out on their own date regardless of the recycle
+            // setting; recycling is a separate rule.
+            const scheduled = await runScheduledPublishes(id);
             const settings = await getApiSettings(id);
-            if (!settings.auto_recycle_enabled) continue;
-            const sweep = await runRecycleSweep(id);
-            if (sweep.recycled.length) {
-                results.push({ userId: id, recycled: sweep.recycled });
+            const sweep = settings.auto_recycle_enabled ? await runRecycleSweep(id) : { recycled: [] };
+            if (sweep.recycled.length || scheduled.published.length) {
+                results.push({ userId: id, recycled: sweep.recycled, scheduled: scheduled.published });
             }
         }
-        res.json({ ok: true, at: new Date().toISOString(), workspacesProcessed: users.length, recycled: results });
+        res.json({ ok: true, at: new Date().toISOString(), workspacesProcessed: users.length, results });
     } catch (error) {
         console.error("[cron/recycle]", error);
         res.status(500).json({ ok: false, error: error.message });

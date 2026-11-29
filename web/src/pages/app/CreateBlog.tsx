@@ -5,25 +5,37 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import SaveIcon from "@mui/icons-material/Save";
+import ScheduleIcon from "@mui/icons-material/Schedule";
 import SendIcon from "@mui/icons-material/Send";
-import { useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { RichTextEditor, type RichTextHandle } from "@/components/app/RichTextEditor";
 import { Card, PageHeader } from "@/components/app/ui";
-import { api } from "@/lib/api";
+import { ScheduleDialog } from "@/components/app/ScheduleDialog";
+import { api, type Post } from "@/lib/api";
+import { formatDateTime } from "@/lib/format";
 
 const CATEGORIES = ["Growth", "Engineering", "Automation", "Analytics", "Strategy", "General"];
 
 /**
- * Full-page composer. A blog is written here — not in a dialog — with the
- * rich-text editor occupying the page and the metadata alongside it.
+ * Full-page composer, for both a new post and an existing one.
+ *
+ * `/blogs/new` creates; `/blogs/:id/edit` loads the post it is given. The page
+ * only renders the editor once the post's content is in state, because the
+ * editor builds its document when it mounts.
  */
 export const CreateBlog = () => {
     const navigate = useNavigate();
     const [params] = useSearchParams();
+    const { id } = useParams();
+    const editing = Boolean(id);
     const editorRef = useRef<RichTextHandle>(null);
+
+    const [post, setPost] = useState<Post | null>(null);
+    const [loading, setLoading] = useState(editing);
+    const [loadError, setLoadError] = useState<string | null>(null);
 
     const [title, setTitle] = useState("");
     const [excerpt, setExcerpt] = useState("");
@@ -31,30 +43,60 @@ export const CreateBlog = () => {
     const [category, setCategory] = useState("Growth");
     const [tags, setTags] = useState("");
     const [saving, setSaving] = useState(false);
+    const [scheduleOpen, setScheduleOpen] = useState(false);
 
     // Opening the composer from a filtered list keeps the reader's context.
     const returnTo = params.get("from") ?? "my-blogs";
+
+    useEffect(() => {
+        if (!editing) return;
+        let active = true;
+        setLoading(true);
+        api.post(id as string)
+            .then(({ post: loaded }) => {
+                if (!active) return;
+                setPost(loaded);
+                setTitle(loaded.title);
+                setExcerpt(loaded.excerpt);
+                setContent(loaded.content);
+                setCategory(loaded.category);
+                setTags(loaded.tags.join(", "));
+            })
+            .catch((error) => active && setLoadError(error instanceof Error ? error.message : "Could not open that post."))
+            .finally(() => active && setLoading(false));
+        return () => {
+            active = false;
+        };
+    }, [editing, id]);
+
+    const fields = () => ({
+        title: title.trim(),
+        excerpt: excerpt.trim(),
+        content: editorRef.current?.getMarkdown() ?? content,
+        category,
+        tags: tags
+            .split(",")
+            .map((tag) => tag.trim())
+            .filter(Boolean) as never,
+    });
+
+    /** Save (create or update) and hand back the stored post. */
+    const persist = async () => {
+        const body = fields();
+        if (editing) return (await api.updatePost(post!.id, body)).post;
+        return (await api.createPost(body)).post;
+    };
 
     const submit = async (publish: boolean) => {
         if (title.trim().length < 3) {
             toast.error("Give your post a title first.");
             return;
         }
-        const markdown = editorRef.current?.getMarkdown() ?? content;
         setSaving(true);
         try {
-            const { post } = await api.createPost({
-                title: title.trim(),
-                excerpt: excerpt.trim(),
-                content: markdown,
-                category,
-                tags: tags
-                    .split(",")
-                    .map((tag) => tag.trim())
-                    .filter(Boolean) as never,
-            });
+            const saved = await persist();
             if (publish) {
-                const { post: published, publish: report } = await api.publishPost(post.id);
+                const { post: published, publish: report } = await api.publishPost(saved.id);
                 const synced = report?.synced ?? [];
                 const failed = report?.failed ?? [];
                 if (synced.length) {
@@ -66,7 +108,7 @@ export const CreateBlog = () => {
                     toast.success(`Published. Recycle date: ${new Date(published.unpublish_at || Date.now()).toLocaleDateString()}`);
                 }
             } else {
-                toast.success("Draft saved.");
+                toast.success(editing ? "Changes saved." : "Draft saved.");
             }
             navigate(`/${returnTo}`);
         } catch (error) {
@@ -76,24 +118,68 @@ export const CreateBlog = () => {
         }
     };
 
+    /** Save first, then let the server hold the post until the chosen moment. */
+    const schedule = async (iso: string) => {
+        if (title.trim().length < 3) {
+            toast.error("Give your post a title first.");
+            return;
+        }
+        setSaving(true);
+        try {
+            const saved = await persist();
+            const { post: scheduled } = await api.schedulePost(saved.id, iso);
+            toast.success(`Scheduled for ${formatDateTime(scheduled.scheduled_at)}.`);
+            navigate(`/${returnTo}`);
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Could not schedule the post.");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    if (loadError) {
+        return (
+            <Stack spacing={2}>
+                <PageHeader title="Edit blog" actions={<Button onClick={() => navigate(-1)}>Back</Button>} />
+                <Card sx={{ p: 3 }}>
+                    <Typography variant="body2" color="error">
+                        {loadError}
+                    </Typography>
+                </Card>
+            </Stack>
+        );
+    }
+
     return (
         <Stack spacing={3}>
             <PageHeader
-                title="Create blog"
+                title={editing ? "Edit blog" : "Create blog"}
                 actions={
                     <>
                         <Button onClick={() => navigate(-1)} disabled={saving}>
                             Cancel
                         </Button>
-                        <Button onClick={() => submit(false)} disabled={saving} startIcon={<SaveIcon />}>
-                            Save draft
+                        <Button onClick={() => submit(false)} disabled={saving || loading} startIcon={<SaveIcon />}>
+                            {editing ? "Save changes" : "Save draft"}
                         </Button>
-                        <Button variant="contained" onClick={() => submit(true)} disabled={saving} startIcon={<SendIcon />}>
+                        <Button onClick={() => setScheduleOpen(true)} disabled={saving || loading} startIcon={<ScheduleIcon />}>
+                            Publish later
+                        </Button>
+                        <Button variant="contained" onClick={() => submit(true)} disabled={saving || loading} startIcon={<SendIcon />}>
                             Publish
                         </Button>
                     </>
                 }
             />
+
+            {post?.status === "scheduled" && post.scheduled_at ? (
+                <Card sx={{ p: 2, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1.5 }}>
+                    <ScheduleIcon fontSize="small" />
+                    <Typography variant="body2" sx={{ flex: 1, minWidth: 200 }}>
+                        Scheduled to publish on <strong>{formatDateTime(post.scheduled_at)}</strong>.
+                    </Typography>
+                </Card>
+            ) : null}
 
             <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", lg: "minmax(0, 1fr) 280px" }, alignItems: "start" }}>
                 {/* ---- Editor ---- */}
@@ -111,7 +197,15 @@ export const CreateBlog = () => {
                         />
                     </Box>
                     <Box sx={{ px: 4, py: 3 }}>
-                        <RichTextEditor ref={editorRef} value={content} onChange={setContent} placeholder="Write the post…" />
+                        {loading ? (
+                            <Box sx={{ minHeight: 480, display: "grid", placeItems: "center" }}>
+                                <Typography variant="body2" color="text.secondary">
+                                    Opening the post…
+                                </Typography>
+                            </Box>
+                        ) : (
+                            <RichTextEditor ref={editorRef} value={content} onChange={setContent} placeholder="Write the post…" />
+                        )}
                     </Box>
                 </Card>
 
@@ -142,6 +236,14 @@ export const CreateBlog = () => {
                     </Card>
                 </Stack>
             </Box>
+
+            <ScheduleDialog
+                open={scheduleOpen}
+                onClose={() => setScheduleOpen(false)}
+                onSchedule={schedule}
+                initial={post?.scheduled_at ?? null}
+                title={editing ? "Reschedule" : "Publish later"}
+            />
         </Stack>
     );
 };

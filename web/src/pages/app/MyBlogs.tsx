@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import ArrowOutwardIcon from "@mui/icons-material/ArrowOutward";
 import MenuBookIcon from "@mui/icons-material/MenuBook";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
+import ScheduleIcon from "@mui/icons-material/Schedule";
 import CheckIcon from "@mui/icons-material/Check";
 import ErrorOutlineIcon from "@mui/icons-material/ErrorOutlineOutlined";
 import HistoryIcon from "@mui/icons-material/History";
@@ -20,12 +21,10 @@ import DeleteIcon from "@mui/icons-material/Delete";
 import PersonIcon from "@mui/icons-material/Person";
 
 import { Button } from "@/components/base/buttons/button";
-import { Input } from "@/components/base/input/input";
-import { Label } from "@/components/base/input/label";
-import { RichTextEditor } from "@/components/app/RichTextEditor";
 import { Card, CardHeader, EmptyState, PageHeader, Skeleton, StatusPill } from "@/components/app/ui";
 import { Meter } from "@/components/app/widgets";
 import { Modal } from "@/components/app/Modal";
+import { ScheduleDialog } from "@/components/app/ScheduleDialog";
 import { api, type LinkedApp, type Post, type PublishRecord } from "@/lib/api";
 import { coverGradients, formatDate, formatDateTime, formatNumber, relativeTime } from "@/lib/format";
 import { cx } from "@/utils/cx";
@@ -34,7 +33,7 @@ export const MyBlogs = () => {
     const [posts, setPosts] = useState<Post[] | null>(null);
     const [tab, setTab] = useState<"all" | "published" | "draft" | "scheduled" | "recycled">("all");
     const [selected, setSelected] = useState<Post | null>(null);
-    const [editing, setEditing] = useState<Post | null>(null);
+    const [scheduling, setScheduling] = useState<Post | null>(null);
     // Where the open post actually lives: one row per application, plus the
     // applications that could receive it.
     const [records, setRecords] = useState<PublishRecord[]>([]);
@@ -114,8 +113,16 @@ export const MyBlogs = () => {
         };
     }, [posts]);
 
-    const act = async (action: "publish" | "recycle" | "restore" | "delete", post: Post) => {
+    const act = async (action: "publish" | "publishNow" | "recycle" | "restore" | "delete" | "cancelSchedule", post: Post) => {
         try {
+            if (action === "publishNow") {
+                const { post: updated } = await api.publishNow(post.id);
+                toast.success(`Published now. It will be recycled on ${formatDate(updated.unpublish_at)}.`);
+            }
+            if (action === "cancelSchedule") {
+                await api.cancelSchedule(post.id);
+                toast.success("Schedule cancelled — the post is a draft again.");
+            }
             if (action === "publish") {
                 const { post: updated, publish: report } = await api.publishPost(post.id);
                 const synced = report?.synced ?? [];
@@ -248,6 +255,9 @@ export const MyBlogs = () => {
                                             </span>
                                             <span className="size-1 rounded-full bg-gray-300" />
                                             <span>Updated {relativeTime(post.updated_at)}</span>
+                                            {post.status === "scheduled" && post.scheduled_at ? (
+                                                <span className="font-medium text-[#1f2933]">· goes out {formatDateTime(post.scheduled_at)}</span>
+                                            ) : null}
                                         </p>
                                     </div>
                                 </button>
@@ -261,11 +271,31 @@ export const MyBlogs = () => {
                                         </div>
                                     ) : null}
                                     <div className="flex items-center gap-1">
+                                        {post.status === "draft" ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => setScheduling(post)}
+                                                title="Publish later"
+                                                className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-[#eef1f4] hover:text-[#1f2933]"
+                                            >
+                                                <CalendarMonthIcon className="size-4" />
+                                            </button>
+                                        ) : null}
+                                        {post.status === "scheduled" ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => act("cancelSchedule", post)}
+                                                title="Cancel the schedule"
+                                                className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-[#eef1f4] hover:text-[#1f2933]"
+                                            >
+                                                <ScheduleIcon className="size-4" />
+                                            </button>
+                                        ) : null}
                                         {post.status === "draft" || post.status === "scheduled" ? (
                                             <button
                                                 type="button"
-                                                onClick={() => act("publish", post)}
-                                                title="Publish now"
+                                                onClick={() => act(post.status === "scheduled" ? "publishNow" : "publish", post)}
+                                                title={post.status === "scheduled" ? "Publish now instead" : "Publish now"}
                                                 className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-[#eef1f4] hover:text-[#1f2933]"
                                             >
                                                 <SendIcon className="size-4" />
@@ -293,7 +323,7 @@ export const MyBlogs = () => {
                                         ) : null}
                                         <button
                                             type="button"
-                                            onClick={() => setEditing(post)}
+                                            onClick={() => navigate(`/blogs/${post.id}/edit?from=my-blogs`)}
                                             title="Edit"
                                             className="rounded-md p-1.5 text-fg-quaternary transition hover:bg-primary_hover hover:text-fg-secondary"
                                         >
@@ -413,7 +443,7 @@ export const MyBlogs = () => {
                                     <HistoryIcon className="size-4" data-icon /> Recycle now
                                 </Button>
                             )}
-                            <Button size="sm" color="secondary" onClick={() => { setEditing(selected); setSelected(null); }}>
+                            <Button size="sm" color="secondary" onClick={() => { const post = selected; setSelected(null); navigate(`/blogs/${post.id}/edit?from=my-blogs`); }}>
                                 <EditIcon className="size-4" data-icon /> Edit
                             </Button>
                             <Button size="sm" color="secondary-destructive" onClick={() => act("delete", selected)}>
@@ -424,84 +454,22 @@ export const MyBlogs = () => {
                 ) : null}
             </Modal>
 
-            <EditPostModal post={editing} onClose={() => setEditing(null)} onSaved={load} />
+            <ScheduleDialog
+                open={Boolean(scheduling)}
+                onClose={() => setScheduling(null)}
+                initial={scheduling?.scheduled_at ?? null}
+                onSchedule={async (iso) => {
+                    if (!scheduling) return;
+                    try {
+                        const { post: scheduled } = await api.schedulePost(scheduling.id, iso);
+                        toast.success(`“${scheduled.title}” goes out ${formatDateTime(scheduled.scheduled_at)}.`);
+                        load();
+                    } catch (error) {
+                        toast.error(error instanceof Error ? error.message : "Could not schedule that post.");
+                    }
+                }}
+            />
         </div>
-    );
-};
-
-const EditPostModal = ({ post, onClose, onSaved }: { post: Post | null; onClose: () => void; onSaved: () => void }) => {
-    const [title, setTitle] = useState("");
-    const [excerpt, setExcerpt] = useState("");
-    const [content, setContent] = useState("");
-    const [category, setCategory] = useState("Growth");
-    const [tags, setTags] = useState("");
-    const [saving, setSaving] = useState(false);
-
-    useEffect(() => {
-        if (!post) return;
-        setTitle(post.title);
-        setExcerpt(post.excerpt);
-        setContent(post.content);
-        setCategory(post.category);
-        setTags(post.tags.join(", "));
-    }, [post]);
-
-    if (!post) return null;
-
-    const save = async () => {
-        setSaving(true);
-        try {
-            await api.updatePost(post.id, {
-                title,
-                excerpt,
-                content,
-                category,
-                tags: tags.split(",").map((tag) => tag.trim()).filter(Boolean) as any,
-            });
-            toast.success("Post updated.");
-            onSaved();
-            onClose();
-        } catch (error) {
-            toast.error(error instanceof Error ? error.message : "Could not update the post.");
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    return (
-        <Modal
-            isOpen={Boolean(post)}
-            onClose={onClose}
-            title="Edit post"
-            description="Changes do not reset the recycle clock. Publishing again does."
-            size="lg"
-            footer={
-                <>
-                    <Button color="secondary" size="sm" onClick={onClose}>
-                        Cancel
-                    </Button>
-                    <Button color="primary" size="sm" onClick={save} isLoading={saving}>
-                        Save changes
-                    </Button>
-                </>
-            }
-        >
-            <Stack spacing={2}>
-                <TextField id="edit-title" label="Title" value={title} onChange={(event) => setTitle(event.target.value)} />
-                <TextField id="edit-excerpt" label="Summary" value={excerpt} onChange={(event) => setExcerpt(event.target.value)} multiline minRows={2} />
-                <RichTextEditor value={content} onChange={setContent} placeholder="Write the post…" />
-                <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" } }}>
-                    <TextField id="edit-category" label="Category" select value={category} onChange={(event) => setCategory(event.target.value)}>
-                        {["Growth", "Engineering", "Automation", "Analytics", "Strategy", "General"].map((option) => (
-                            <MenuItem key={option} value={option}>
-                                {option}
-                            </MenuItem>
-                        ))}
-                    </TextField>
-                    <TextField id="edit-tags" label="Tags" value={tags} onChange={(event) => setTags(event.target.value)} />
-                </Box>
-            </Stack>
-        </Modal>
     );
 };
 

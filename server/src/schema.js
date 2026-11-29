@@ -273,6 +273,10 @@ export async function ensureSchema() {
             sync_platforms TEXT NOT NULL DEFAULT ''
         )`);
 
+    // Scheduling: a draft with a date becomes a real publish when the date arrives.
+    await optional(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS scheduled_at TIMESTAMPTZ`);
+    await optional(`CREATE INDEX IF NOT EXISTS idx_posts_scheduled ON posts(status, scheduled_at)`);
+
     // Publish records: what happened when a post was pushed to a linked application.
     // One row per post + application keeps the remote id (needed to take the article
     // down again) and the error, when there was one.

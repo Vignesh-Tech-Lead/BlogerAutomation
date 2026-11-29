@@ -16,7 +16,6 @@
 import { sql } from "./db.js";
 import { newId } from "./security.js";
 import {
-    computeUnpublishAt,
     getPublishSettings,
     logActivity,
     normalizePublishSettings,
@@ -24,7 +23,7 @@ import {
     savePublishSettings,
 } from "./policy.js";
 import { slugify } from "./slug.js";
-import { publishPostToApplications } from "./publishing.js";
+import { publishScheduledPost, runScheduledPublishes } from "./publishing.js";
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
 export const SERVER_NAME = "blogflow";
@@ -68,6 +67,7 @@ const postSummary = (post) => ({
     published_at: post.published_at,
     recycle_at: post.unpublish_at,
     live_on: parsePostTags(post.sync_platforms),
+    scheduled_at: post.scheduled_at ?? null,
     updated_at: post.updated_at,
 });
 
@@ -93,13 +93,15 @@ export const TOOLS = [
         inputSchema: {
             type: "object",
             properties: {
-                status: { type: "string", enum: ["all", "draft", "published", "recycled"], description: "Which posts to return. Defaults to all." },
+                status: { type: "string", enum: ["all", "draft", "scheduled", "published", "recycled"], description: "Which posts to return. Defaults to all." },
                 search: { type: "string", description: "Text to look for in the title, summary and tags." },
                 category: { type: "string", description: "Only posts in this category." },
                 limit: { type: "integer", minimum: 1, maximum: 100, description: "How many posts to return. Defaults to 20." },
             },
         },
         run: async (userId, input) => {
+            // Anything overdue goes out first, so a chat never sees a stale draft.
+            await runScheduledPublishes(userId);
             const rows = await sql`SELECT * FROM posts WHERE user_id = ${userId} ORDER BY updated_at DESC`;
             const needle = String(input.search ?? "").toLowerCase();
             const list = rows
@@ -223,30 +225,65 @@ export const TOOLS = [
         },
         run: async (userId, input) => {
             const post = await getPost(userId, input.id);
-            const settings = await getPublishSettings(userId);
-            const now = new Date().toISOString();
-            // computeUnpublishAt already returns an ISO string.
-            const unpublishAt = settings.auto_recycle_enabled ? computeUnpublishAt(now, settings.recycle_period_days) : null;
-            const report = await publishPostToApplications(userId, post, "auto");
-            await sql`
-                UPDATE posts SET status = 'published', published_at = ${now}, unpublish_at = ${unpublishAt},
-                    recycled_at = NULL, updated_at = ${now}
-                WHERE id = ${post.id}`;
-            const liveOn = await report.refreshSyncPlatforms();
-            await logActivity(
-                userId,
-                report.failed.length ? "attention" : "published",
-                `Published “${post.title}” via MCP — ${report.summary}.` + (unpublishAt ? ` Recycle date ${new Date(unpublishAt).toLocaleDateString()}.` : ""),
-                post.id,
-            );
+            // One implementation, shared with the HTTP route: the scheduled sweep
+            // publishes through the same function.
+            const { report } = await publishScheduledPost(userId, post);
+            const after = await getPost(userId, post.id);
             return ok({
                 published: true,
-                post: postSummary(await getPost(userId, post.id)),
-                live_on: liveOn,
+                post: postSummary(after),
+                live_on: parsePostTags(after.sync_platforms),
                 synced: report.synced,
                 failed: report.failed,
-                recycle_at: unpublishAt,
+                recycle_at: after.unpublish_at,
             });
+        },
+    },
+    {
+        name: "schedule_post",
+        title: "Schedule a post",
+        description: "Schedule a post to publish itself later: it stays a draft until the given ISO 8601 date and time, then goes live and is pushed to the applications that take posts automatically. Use the person's timezone offset in the timestamp.",
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+        inputSchema: {
+            type: "object",
+            properties: {
+                id: { type: "string", description: "The post id." },
+                scheduled_at: { type: "string", description: "When to publish, as an ISO 8601 timestamp with an offset, e.g. 2026-12-01T09:00:00+05:30." },
+            },
+            required: ["id", "scheduled_at"],
+        },
+        run: async (userId, input) => {
+            const post = await getPost(userId, input.id);
+            if (post.status === "published") return fail("That post is already published.");
+            const when = new Date(String(input.scheduled_at ?? ""));
+            if (Number.isNaN(when.getTime())) return fail("Send scheduled_at as an ISO 8601 date and time.");
+            if (when.getTime() < Date.now() - 60_000) return fail("That time has already passed.");
+            const iso = when.toISOString();
+            await sql`
+                UPDATE posts SET status = 'scheduled', scheduled_at = ${iso}, updated_at = ${new Date().toISOString()}
+                WHERE id = ${post.id} AND user_id = ${userId}`;
+            await logActivity(userId, "scheduled", `Scheduled “${post.title}” via MCP for ${when.toISOString()}.`, post.id);
+            return ok({ scheduled: true, post: postSummary(await getPost(userId, post.id)), scheduled_at: iso });
+        },
+    },
+    {
+        name: "cancel_schedule",
+        title: "Cancel a schedule",
+        description: "Cancel a scheduled post: it becomes a plain draft again and nothing is published.",
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+        inputSchema: {
+            type: "object",
+            properties: { id: { type: "string", description: "The post id." } },
+            required: ["id"],
+        },
+        run: async (userId, input) => {
+            const post = await getPost(userId, input.id);
+            if (post.status !== "scheduled") return fail("That post is not scheduled.");
+            await sql`
+                UPDATE posts SET status = 'draft', scheduled_at = NULL, updated_at = ${new Date().toISOString()}
+                WHERE id = ${post.id} AND user_id = ${userId}`;
+            await logActivity(userId, "draft", `Cancelled the schedule for “${post.title}” via MCP.`, post.id);
+            return ok({ cancelled: true, post: postSummary(await getPost(userId, post.id)) });
         },
     },
     {
@@ -363,6 +400,7 @@ export async function handleRpc(message, userId, baseUrl) {
                 instructions:
                     "BlogFlow publishes Markdown blog posts to dev.to and other Forem applications. " +
                     "Call workspace_summary first to see what exists, create_post to draft, and publish_post to make it live. " +
+                    "Use schedule_post when the person wants it published later. " +
                     "Publishing is a real outbound action: only call it when the person asked for it.",
             });
         case "notifications/initialized":

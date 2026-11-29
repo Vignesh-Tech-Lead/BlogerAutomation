@@ -10,7 +10,7 @@
 
 import { sql, nowIso } from "./db.js";
 import { appApiForKey, publishArticle, unpublishArticle } from "./forem.js";
-import { parsePostTags } from "./policy.js";
+import { computeUnpublishAt, getPublishSettings as getPublishSettingsFor, logActivity, parsePostTags } from "./policy.js";
 import { newId } from "./security.js";
 
 /** The article shape a Forem instance expects for `POST /api/articles`. */
@@ -154,4 +154,61 @@ export async function unpublishFromTargets(userId, post) {
         }
     }
     return results;
+}
+
+/* ------------------------------------------------------------------ *
+ *  Scheduling
+ * ------------------------------------------------------------------ *
+ *  A scheduled post is a draft with a date. The sweep below is what turns it
+ *  into a real publish when the date arrives: blogflow's own status flips to
+ *  "published" and, if any application accepts posts automatically, the article
+ *  goes out then too. Because both the sweep and the cron are best-effort, a
+ *  missed minute is harmless — the next sweep picks the post up.
+ * ------------------------------------------------------------------ */
+
+/** What to do with a post whose scheduled time has arrived. */
+export async function publishScheduledPost(userId, post) {
+    const settings = await getPublishSettingsFor(userId);
+    const now = nowIso();
+    const unpublishAt = settings.auto_recycle_enabled ? computeUnpublishAt(now, settings.recycle_period_days) : null;
+
+    const report = await publishPostToApplications(userId, post, "auto");
+    await sql`
+        UPDATE posts
+        SET status = 'published', published_at = ${now}, unpublish_at = ${unpublishAt},
+            recycled_at = NULL, scheduled_at = NULL, updated_at = ${now}
+        WHERE id = ${post.id} AND user_id = ${userId}`;
+    await report.refreshSyncPlatforms();
+    await logActivity(
+        userId,
+        report.failed.length ? "attention" : "published",
+        `Scheduled publish of “${post.title}” ran — ${report.summary}.` +
+            (unpublishAt ? ` Recycle date ${new Date(unpublishAt).toLocaleDateString()}.` : ""),
+        post.id,
+    );
+    return { post, report };
+}
+
+/**
+ * Run every due scheduled post for one workspace. Returns the titles it
+ * published so a request can report them, and is safe to call on every read.
+ */
+export async function runScheduledPublishes(userId) {
+    const due = await sql`
+        SELECT * FROM posts
+        WHERE user_id = ${userId} AND status = 'scheduled'
+          AND scheduled_at IS NOT NULL AND scheduled_at <= ${nowIso()}
+        ORDER BY scheduled_at ASC`;
+    const published = [];
+    for (const post of due) {
+        try {
+            await publishScheduledPost(userId, post);
+            published.push(post.title);
+        } catch (error) {
+            // A failing application must not stop the others; the post stays
+            // scheduled and the next sweep retries it.
+            await logActivity(userId, "attention", `Scheduled publish of “${post.title}” failed: ${error.message}`, post.id);
+        }
+    }
+    return { published };
 }

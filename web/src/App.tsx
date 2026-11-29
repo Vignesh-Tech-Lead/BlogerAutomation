@@ -47,6 +47,7 @@ export const AppRoutes = () => (
                 <Route path="dashboard" element={<Dashboard />} />
                 <Route path="blogs" element={<Blogs />} />
                 <Route path="blogs/new" element={<CreateBlog />} />
+                <Route path="blogs/:id/edit" element={<CreateBlog />} />
                 <Route path="my-blogs" element={<MyBlogs />} />
                 <Route path="linked-applications" element={<LinkedApplications />} />
                 <Route path="settings" element={<Settings />} />
