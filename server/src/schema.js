@@ -1,6 +1,20 @@
 import { sql } from "./db.js";
 
 /**
+ * Runs a statement that only succeeds for the table owner. Supabase's SQL editor
+ * creates tables as `postgres`, so the API role may legitimately not own them —
+ * a missing patch-up column must not take the whole workspace down.
+ */
+const optional = async (statement, run = sql) => {
+    try {
+        await run.unsafe(statement);
+    } catch (error) {
+        if (error.code !== "42501") throw error;
+        console.warn("[schema] skipped (not the owner):", statement.trim().split("\n")[0]);
+    }
+};
+
+/**
  * Idempotent schema bootstrap. Safe to run on every cold start — it only issues
  * CREATE ... IF NOT EXISTS / ADD COLUMN IF NOT EXISTS statements, so the first
  * request warms an empty Supabase database and later requests are no-ops.
@@ -26,9 +40,9 @@ export async function ensureSchema() {
         )`;
 
     // Existing installs upgrade in place.
-    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS supabase_user_id UUID`;
-    await sql`ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL`;
-    await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_supabase_id ON users(supabase_user_id)`;
+    await optional(`ALTER TABLE users ADD COLUMN IF NOT EXISTS supabase_user_id UUID`);
+    await optional(`ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL`);
+    await optional(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_supabase_id ON users(supabase_user_id)`);
 
     // Audit of invites sent through Supabase (the account itself lives there).
     await sql`
@@ -40,7 +54,7 @@ export async function ensureSchema() {
             invited_by       INTEGER REFERENCES users(id) ON DELETE SET NULL,
             invited_at       TIMESTAMPTZ NOT NULL DEFAULT now()
         )`;
-    await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_invites_email ON invites(email)`;
+    await optional(`CREATE UNIQUE INDEX IF NOT EXISTS idx_invites_email ON invites(email)`);
 
     await sql`
         CREATE TABLE IF NOT EXISTS sessions (
@@ -50,7 +64,7 @@ export async function ensureSchema() {
             created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
             expires_at     TIMESTAMPTZ NOT NULL
         )`;
-    await sql`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS supabase_token TEXT`;
+    await optional(`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS supabase_token TEXT`);
 
     await sql`
         CREATE TABLE IF NOT EXISTS api_settings (
@@ -121,12 +135,12 @@ export async function ensureSchema() {
             sync_platforms TEXT NOT NULL DEFAULT ''
         )`;
 
-    await sql`CREATE INDEX IF NOT EXISTS idx_posts_user ON posts(user_id)`;
-    await sql`CREATE INDEX IF NOT EXISTS idx_posts_status ON posts(user_id, status)`;
-    await sql`CREATE INDEX IF NOT EXISTS idx_posts_unpublish ON posts(user_id, unpublish_at)`;
+    await optional(`CREATE INDEX IF NOT EXISTS idx_posts_user ON posts(user_id)`);
+    await optional(`CREATE INDEX IF NOT EXISTS idx_posts_status ON posts(user_id, status)`);
+    await optional(`CREATE INDEX IF NOT EXISTS idx_posts_unpublish ON posts(user_id, unpublish_at)`);
     // Drafts may share a working title; only published posts need a unique URL.
-    await sql`DROP INDEX IF EXISTS idx_posts_user_slug`;
-    await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_published_slug ON posts(user_id, slug) WHERE status = 'published'`;
+    await optional(`DROP INDEX IF EXISTS idx_posts_user_slug`);
+    await optional(`CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_published_slug ON posts(user_id, slug) WHERE status = 'published'`);
 
     await sql`
         CREATE TABLE IF NOT EXISTS activity (
@@ -137,7 +151,7 @@ export async function ensureSchema() {
             post_id    TEXT,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )`;
-    await sql`CREATE INDEX IF NOT EXISTS idx_activity_user ON activity(user_id, created_at DESC)`;
+    await optional(`CREATE INDEX IF NOT EXISTS idx_activity_user ON activity(user_id, created_at DESC)`);
 
     await sql`
         CREATE TABLE IF NOT EXISTS settings_audit (
@@ -162,10 +176,33 @@ export async function ensureSchema() {
     ];
 
     // Supabase exposes the public schema over PostgREST with the anon key, so
-    // every table must deny anon/authenticated access: all reads and writes go
-    // through this API using the service connection, never from the browser.
-    for (const table of tables) {
-        await sql.unsafe(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+    // every workspace table must deny anon/authenticated access: all reads and
+    // writes go through this API on its own connection, never from the browser.
+    //
+    // Two independent layers, because the API role does not always own the
+    // tables (Supabase's SQL editor creates them as postgres):
+    //   1. If this role owns a table, lock it down with row level security.
+    //   2. Regardless of ownership, revoke the PostgREST roles' privileges — that
+    //      is what actually protects the data, and it works from any role that
+    //      granted those privileges.
+    const owned = await sql`
+        SELECT c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public'
+          AND c.relkind = 'r'
+          AND c.relname = ANY(${tables}::text[])
+          AND pg_has_role(current_user, c.relowner, 'USAGE')`;
+
+    for (const { relname } of owned) {
+        try {
+            await sql.unsafe(`ALTER TABLE "${relname}" ENABLE ROW LEVEL SECURITY`);
+        } catch (error) {
+            if (error.code !== "42501") throw error;
+            // Ownership can be revoked between the check and the ALTER; layer 2
+            // still applies, so this is not fatal.
+            console.warn(`[schema] not the owner of ${relname}; relying on revoked PostgREST privileges`);
+        }
     }
 
     // Defence in depth: even if RLS were relaxed by a later migration, the
@@ -176,12 +213,40 @@ export async function ensureSchema() {
         BEGIN
             FOREACH role_name IN ARRAY ARRAY['anon', 'authenticated'] LOOP
                 IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
-                    EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %I', role_name);
-                    EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM %I', role_name);
-                    EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM %I', role_name);
+                    BEGIN
+                        EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %I', role_name);
+                        EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM %I', role_name);
+                    EXCEPTION WHEN insufficient_privilege THEN
+                        RAISE WARNING 'could not revoke table privileges from %', role_name;
+                    END;
+                    BEGIN
+                        EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM %I', role_name);
+                    EXCEPTION WHEN insufficient_privilege THEN
+                        RAISE WARNING 'could not change default privileges for %', role_name;
+                    END;
                 END IF;
             END LOOP;
         END $$`);
+}
+
+/**
+ * Tables the current role can neither read through nor write to: row level
+ * security is on, the role does not bypass it, and it does not own the table.
+ * Reads then look empty and writes fail with 42501 — the failure mode that is
+ * easiest to misdiagnose as "database unreachable".
+ */
+export async function rlsBlockedTables() {
+    const rows = await sql`
+        SELECT c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public'
+          AND c.relkind = 'r'
+          AND c.relrowsecurity
+          AND NOT (SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user)
+          AND NOT pg_has_role(current_user, c.relowner, 'USAGE')
+        ORDER BY c.relname`;
+    return rows.map((row) => row.relname);
 }
 
 let ensured = null;

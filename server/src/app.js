@@ -4,7 +4,8 @@ import cookieParser from "cookie-parser";
 import { attachUser, authRouter } from "./routes-auth.js";
 import { api } from "./routes-api.js";
 import { ensureSchemaOnce } from "./schema.js";
-import { missingDatabaseSetting } from "./db.js";
+import { activeConnection, connectDatabase, missingDatabaseSetting } from "./db.js";
+import { rlsBlockedTables } from "./schema.js";
 import { supabaseConfig } from "./supabase-auth.js";
 
 /**
@@ -38,12 +39,27 @@ app.get("/api/health", async (_req, res) => {
     const started = Date.now();
     try {
         const { sql } = await import("./db.js");
+        const joined = await connectDatabase();
+        const blocked = await rlsBlockedTables();
+        if (blocked.length) {
+            // Row level security is on and this role is neither the owner nor
+            // BYPASSRLS: every read returns nothing and every write fails.
+            return res.status(503).json({
+                ok: false,
+                error: "Database unavailable.",
+                hint: `The API's database role is blocked by row level security on: ${blocked.join(", ")}. Grant it BYPASSRLS or table ownership (supabase/migrations/*_app_role_rls.sql), then redeploy.`,
+                detail: "RLS_BLOCKED",
+                tables: blocked,
+                connection: joined.connection,
+            });
+        }
         const [{ users }] = await sql`SELECT COUNT(*)::int AS users FROM users`;
         const auth = supabaseConfig();
         res.json({
             ok: true,
             service: "blogflow-api",
             database: "supabase-postgres",
+            connection: { ...joined.connection, fallbackUsed: Boolean(joined.fallbackUsed) },
             auth: { provider: "supabase", configured: auth.configured, invites: auth.canInvite },
             environment: process.env.VERCEL_ENV || process.env.NODE_ENV || "development",
             users,
@@ -53,14 +69,17 @@ app.get("/api/health", async (_req, res) => {
     } catch (error) {
         // Be explicit: "not configured" and "cannot connect" are different
         // problems and need different fixes.
+        const connection = error.database || activeConnection();
         res.status(503).json({
             ok: false,
             service: "blogflow-api",
             error: error.code === "DB_NOT_CONFIGURED" ? "Database is not configured." : "Database unavailable.",
             ...(error.extra || {
-                hint: "The API reached Postgres but could not connect or run a query. Check the pooler host, the role password, and whether the database is paused.",
+                hint: "The API could not open a session to Supabase Postgres. The cause is in `reason`; compare `connection` with Supabase → Project Settings → Database → Connection string.",
             }),
-            detail: error.code || error.message,
+            detail: error.code || error.name || "UNKNOWN",
+            reason: error.message,
+            ...(connection ? { connection } : {}),
             ...(error.code === "DB_NOT_CONFIGURED" ? { missing: missingDatabaseSetting() } : {}),
         });
     }
@@ -84,6 +103,20 @@ const DB_ERROR_CODES = [
     "0A000", // feature_not_supported (e.g. prepared statements on the pooler)
     "XX000", // internal_error
     "57P01", // admin_shutdown
+    "42501", // insufficient_privilege (role does not own the table)
+    "42P01", // undefined_table (schema not provisioned)
+    "42703", // undefined_column (schema out of date)
+    // Node/undici network failures (wrong host, firewall, paused project).
+    "CONNECT_TIMEOUT",
+    "CONNECTION_CLOSED",
+    "CONNECTION_ENDED",
+    "CONNECTION_DESTROYED",
+    "CONNECT_THROTTLED",
+    "SSL_NOT_SUPPORTED",
+    "ENOTFOUND",
+    "EAI_AGAIN",
+    "ECONNRESET",
+    "EPIPE",
 ];
 const isDbError = (error) => Boolean(error.code) && DB_ERROR_CODES.includes(String(error.code));
 
@@ -103,11 +136,14 @@ app.use((error, _req, res, _next) => {
     }
     if (isDbError(error)) {
         console.error("[db]", error.code, error.message);
+        const connection = error.database || activeConnection();
         return res.status(503).json({
             ok: false,
             error: "Database unavailable.",
-            hint: "The API could not reach Supabase Postgres. Confirm SUPABASE_DB_HOST / SUPABASE_DB_PASSWORD (or DATABASE_URL) are correct and the project is not paused, then redeploy.",
-            detail: error.code,
+            hint: "The API could not open a session to Supabase Postgres. The cause is in `reason`; compare `connection` with Supabase → Project Settings → Database → Connection string.",
+            detail: error.code || error.name || "UNKNOWN",
+            reason: error.message,
+            ...(connection ? { connection } : {}),
         });
     }
     res.status(status).json({ error: error.message || "Something went wrong.", ...(error.extra || {}) });
@@ -121,7 +157,12 @@ let booted = null;
  */
 export function ensureBootstrapped() {
     if (!booted) {
-        booted = ensureSchemaOnce().catch((error) => {
+        booted = (async () => {
+            // Open the connection once, so a wrong pooler host can fall back
+            // before any schema work runs.
+            await connectDatabase();
+            await ensureSchemaOnce();
+        })().catch((error) => {
             booted = null;
             throw error;
         });

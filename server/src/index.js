@@ -1,5 +1,5 @@
 import { app, ensureBootstrapped } from "./app.js";
-import { sql } from "./db.js";
+import { connectDatabase, sql } from "./db.js";
 import { getApiSettings, runRecycleSweep } from "./policy.js";
 import { supabaseConfig } from "./supabase-auth.js";
 
@@ -25,12 +25,13 @@ async function sweepAll() {
 
 async function boot() {
     try {
+        const { connection, fallbackUsed } = await connectDatabase();
         await ensureBootstrapped();
         const auth = supabaseConfig();
         console.log(
-            `[boot] schema ready · auth: supabase ${auth.configured ? "configured" : "NOT configured"} · invites ${
-                auth.canInvite ? "enabled" : "disabled"
-            }`,
+            `[boot] schema ready · db: ${connection?.host ?? "?"}:${connection?.port ?? "?"}${fallbackUsed ? " (fallback)" : ""} · auth: supabase ${
+                auth.configured ? "configured" : "NOT configured"
+            } · invites ${auth.canInvite ? "enabled" : "disabled"}`,
         );
         await sweepAll();
     } catch (error) {

@@ -44,6 +44,21 @@ const highlights = [
     },
 ];
 
+/**
+ * Turns a 5xx from the API into one readable line: the cause, the variables that
+ * are missing, and the exact database address that was tried.
+ */
+const describeServerProblem = (err: ApiError): string => {
+    const parts: string[] = [];
+    if (err.detail && err.detail !== "DB_NOT_CONFIGURED") parts.push(`cause: ${err.reason || err.detail}`);
+    if (err.reason && !parts.length) parts.push(`cause: ${err.reason}`);
+    if (err.missing) parts.push(`missing: ${Array.isArray(err.missing) ? err.missing.join(", ") : err.missing}`);
+    if (err.connection) {
+        parts.push(`tried ${err.connection.user}@${err.connection.host}:${err.connection.port}/${err.connection.database}`);
+    }
+    return parts.length ? parts.join(" · ") : err.message;
+};
+
 export const LoginPage = () => {
     const { login } = useAuth();
     const navigate = useNavigate();
@@ -56,15 +71,31 @@ export const LoginPage = () => {
     const [submitting, setSubmitting] = useState(false);
     const [sendingReset, setSendingReset] = useState(false);
     const [configured, setConfigured] = useState(true);
+    const [diagnosis, setDiagnosis] = useState<string | null>(null);
 
-    // Surfaces a setup problem (missing Supabase keys) before anyone types.
+    /**
+     * Surfaces a setup problem before anyone types: missing Supabase keys, or a
+     * database the API cannot reach. /api/health names the failing piece.
+     */
     useEffect(() => {
         let active = true;
-        api.authStatus()
-            .then((status) => {
+        const describe = (err: unknown) => (err instanceof ApiError ? describeServerProblem(err) : "The server is not responding.");
+
+        (async () => {
+            try {
+                const status = await api.authStatus();
                 if (active) setConfigured(status.configured);
-            })
-            .catch(() => undefined);
+            } catch {
+                /* auth status unavailable: the form itself will report it */
+            }
+            try {
+                const health = await api.health();
+                if (active && !health.ok) setDiagnosis(describe(new ApiError(health.error ?? "Database unavailable.", 503, undefined, health)));
+            } catch (err) {
+                if (active) setDiagnosis(describe(err));
+            }
+        })();
+
         return () => {
             active = false;
         };
@@ -100,6 +131,7 @@ export const LoginPage = () => {
             navigate("/dashboard", { replace: true });
         } catch (err) {
             setError(err instanceof ApiError ? err.message : "We could not reach the server. Please try again.");
+            if (err instanceof ApiError && err.status >= 500) setDiagnosis(describeServerProblem(err));
         } finally {
             setSubmitting(false);
         }

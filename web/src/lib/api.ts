@@ -112,10 +112,21 @@ export type Overview = {
 export class ApiError extends Error {
     status: number;
     failures?: string[];
-    constructor(message: string, status: number, failures?: string[]) {
+    /**
+     * Operator-facing diagnostics from the server: the underlying cause
+     * (`reason`), the database it tried to reach (`connection`) and any
+     * `missing` variable. Rendered on the sign-in page while setup is unfinished.
+     */
+    detail?: string;
+    reason?: string;
+    connection?: { host: string; port: string; database: string; user: string; fallbackUsed?: boolean };
+    missing?: string | string[];
+
+    constructor(message: string, status: number, failures?: string[], extra: Partial<ApiError> = {}) {
         super(message);
         this.status = status;
         this.failures = failures;
+        Object.assign(this, extra);
     }
 }
 
@@ -147,10 +158,15 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     if (!response.ok) {
         if (response.status === 401 && unauthorizedHandler) unauthorizedHandler();
         const base = payload?.error || `Request failed (${response.status})`;
-        // Server-side setup problems (for example an unset DATABASE_URL) carry a
-        // hint; showing it beats a generic failure while the env is unfinished.
+        // Server-side setup problems (unset database settings, an unreachable
+        // pooler) carry a hint; showing it beats a generic failure.
         const message = payload?.hint ? `${base} ${payload.hint}` : base;
-        throw new ApiError(message, response.status, payload?.failures);
+        throw new ApiError(message, response.status, payload?.failures, {
+            detail: payload?.detail,
+            reason: payload?.reason,
+            connection: payload?.connection,
+            missing: payload?.missing,
+        });
     }
     return payload as T;
 }
@@ -160,6 +176,16 @@ export const api = {
         request<{ user: User; token: string }>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
     logout: () => request<{ ok: true }>("/auth/logout", { method: "POST" }),
     me: () => request<{ user: User }>("/auth/me"),
+    health: () =>
+        request<{
+            ok: boolean;
+            error?: string;
+            hint?: string;
+            detail?: string;
+            reason?: string;
+            missing?: string | string[];
+            connection?: { host: string; port: string; database: string; user: string };
+        }>("/health"),
     authStatus: () =>
         request<{ provider: string; configured: boolean; invites: boolean; registration: boolean }>("/auth/status"),
 

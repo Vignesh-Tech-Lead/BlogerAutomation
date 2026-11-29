@@ -29,6 +29,28 @@ in the UI is something a real signed-in person created.
 
    The pooler username is then `blogflow_app.<project-ref>`.
 
+   **This role must bypass RLS.** The tables have row level security enabled so
+   PostgREST cannot read them with the anon key, and this role does not own them.
+   Without `BYPASSRLS` it reads zero rows and every write fails with `42501`,
+   which surfaces as "Database unavailable" right after a successful sign-in:
+
+   ```sql
+   ALTER ROLE blogflow_app BYPASSRLS;
+   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO blogflow_app;
+   GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO blogflow_app;
+   ALTER DEFAULT PRIVILEGES IN SCHEMA public
+     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO blogflow_app;
+   ALTER DEFAULT PRIVILEGES IN SCHEMA public
+     GRANT USAGE, SELECT ON SEQUENCES TO blogflow_app;
+   ```
+
+   `supabase/migrations/20261129200000_app_role_rls.sql` is the idempotent form of
+   the above — run it instead of typing these by hand. `/api/health` reports
+   `detail: "RLS_BLOCKED"` with the affected tables if this step is missed.
+
+   (Equivalent: connect as the project's `postgres` user, which already bypasses
+   RLS. `blogflow_app` keeps the API on a role that holds no DDL rights.)
+
 4. Apply the schema. The API does this itself on the first request
    (`ensureSchema()` — idempotent `CREATE TABLE IF NOT EXISTS`), or you can do it
    ahead of time:
@@ -50,7 +72,9 @@ in the UI is something a real signed-in person created.
 * Those roles additionally have table and sequence privileges revoked, including
   default privileges, so a later migration that forgets RLS still cannot expose
   data through PostgREST.
-* The API connects as `blogflow_app` (not `postgres`, not `service_role`).
+* The API connects as `blogflow_app` (not `postgres`, not `service_role`) and
+  that role holds `BYPASSRLS`: it is the trusted backend, so policies written for
+  the public PostgREST surface must not filter it.
 * Passwords are verified by Supabase Auth and never stored by this app. Sessions
   are SHA-256 hashes of random tokens in an httpOnly cookie.
 
@@ -171,6 +195,8 @@ schema) and reports how many accounts exist.
 | Response | Meaning | Fix |
 | --- | --- | --- |
 | `503` · `"Database is not configured."` · `missing: "SUPABASE_DB_PASSWORD"` | A setting is absent; the API never tried to connect. The `missing` field names it. | Add that variable in Vercel → Settings → Environment Variables, then **redeploy** (env changes need a new deployment). |
+| `503` · `"Database unavailable."` · `detail: "RLS_BLOCKED"` | Row level security hides every table from the API role. | Run `supabase/migrations/*_app_role_rls.sql` in the SQL editor, then redeploy. The `tables` field lists what is blocked. |
+| `503` · `"Database unavailable."` · `detail: "42501"` | The role lacks a privilege (usually a missing sequence grant). | Apply the same migration; `reason` names the object. |
 | `503` · `"Database unavailable."` · `detail: "28P01"` | Postgres rejected the credentials. | Re-copy the password from Supabase → Database → Connection string, or reset the role password and update the variable. |
 | `503` · `detail: "ENOTFOUND"` / `"ETIMEDOUT"` | The pooler host is wrong or the project is paused. | Check `SUPABASE_DB_HOST` and the project's status. |
 | `503` · `detail: "3D000"` | The database name does not exist. | Keep `SUPABASE_DB_NAME=postgres` (the default). |
