@@ -14,6 +14,8 @@
     "build": "npm --workspace web run build",
     "start": "npm --workspace server run start",
     "smoke": "bash scripts/smoke-test.sh",
+    "fake:forem": "node scripts/fake-forem.mjs",
+    "fake:mataroa": "node scripts/fake-mataroa.mjs",
     "dev:api": "npm --workspace server run dev",
     "db:migrate": "node scripts/migrate.mjs",
     "vercel:build": "npm --workspace web run build",

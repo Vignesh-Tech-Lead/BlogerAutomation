@@ -226,6 +226,10 @@ LIB=$(curl -s -b /tmp/u.txt $B/library)
 check "library lists Forem applications" 1 "$(echo "$LIB" | grep -c '"protocol":"forem"')"
 check "library tells the key header" 1 "$(echo "$LIB" | grep -c '"key_header":"api-key"')"
 check "library points at the Forem API" "https://developers.forem.com/api" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="devto").docs')"
+check "library lists Mataroa" 1 "$(echo "$LIB" | grep -c '"id":"mataroa"')"
+check "Mataroa is its own protocol" "mataroa" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="mataroa").protocol')"
+check "Mataroa authenticates with a bearer token" "bearer" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="mataroa").api.auth')"
+check "Mataroa points at its API docs" "https://mataroa.blog/api/docs/" "$(echo "$LIB" | jget 'j.applications.find(a=>a.id==="mataroa").docs')"
 
 # A key is proven against the application before it is stored. FOREM_TEST_URL points
 # at a local stand-in for the instance (scripts/fake-forem.mjs); without it the
@@ -266,7 +270,31 @@ if [ -n "$FAKE" ]; then
   check "automatic article is taken down when the post is recycled" true "$(curl -s -b /tmp/u.txt -X POST $B/posts/$AUTOID/recycle | jget 'String(j.publish.results[0].ok)')"
   check "recycled article is unpublished on the application" 0 "$(curl -s -H 'api-key: forem-valid-key-123' $FAKE/api/articles | jget 'j.filter(a=>a.title==="Auto published article"&&a.published).length')"
   curl -s -b /tmp/u.txt -X DELETE $B/linked-apps/$LA > /dev/null
+fi
+
+# ---- Mataroa: a different protocol (Bearer auth, no `article` wrapper) --------
+MATAROA=${MATAROA_TEST_URL:-}
+if [ -n "$MATAROA" ]; then
+  MATEST=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d "{\"library_id\":\"mataroa\",\"url\":\"$MATAROA\",\"api_key\":\"mataroa-valid-key-123\"}")
+  check "Mataroa accepts a bearer key" true "$(echo "$MATEST" | jget 'String(j.ok)')"
+  check "a wrong Mataroa key is refused" false "$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d "{\"library_id\":\"mataroa\",\"url\":\"$MATAROA\",\"api_key\":\"nope\"}" | jget 'String(j.ok)')"
+  MA=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/from-library -H "$J" -d "{\"library_id\":\"mataroa\",\"url\":\"$MATAROA\",\"api_key\":\"mataroa-valid-key-123\"}" | jget 'j.app.id')
+  MANEW=$(curl -s -b /tmp/u.txt -X POST $B/posts -H "$J" -d '{"title":"Mataroa article","content":"Body for Mataroa.","category":"General"}')
+  MAID=$(echo "$MANEW" | jget 'j.post.id')
+  MAMAP=$(curl -s -b /tmp/u.txt -X POST $B/posts/$MAID/publish/$MA)
+  check "Mataroa accepts a publish" true "$(echo "$MAMAP" | jget 'String(j.result.ok)')"
+  check "the Mataroa post is live with its own url" 1 "$(echo "$MAMAP" | grep -c 'blog/mataroa-article/')"
+  check "the article exists on the Mataroa blog" 1 "$(curl -s -H 'authorization: Bearer mataroa-valid-key-123' $MATAROA/api/posts/ | grep -c 'Mataroa article')"
+  check "the post records the Mataroa url" 1 "$(curl -s -b /tmp/u.txt $B/posts/$MAID | grep -c 'blog/mataroa-article')"
+  curl -s -b /tmp/u.txt -X DELETE $B/posts/$MAID/publish/$MA > /dev/null
+  check "Mataroa unpublishes (empty published_at)" null "$(curl -s -H 'authorization: Bearer mataroa-valid-key-123' $MATAROA/api/posts/ | jget 'j.post_list.find(p=>p.slug==="mataroa-article").published_at')" 
+  curl -s -b /tmp/u.txt -X DELETE $B/linked-apps/$MA > /dev/null
+  curl -s -o /dev/null -b /tmp/u.txt -X DELETE $B/posts/$MAID
 else
+  check "Mataroa key test refuses a bad key" false "$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d '{"library_id":"mataroa","url":"http://127.0.0.1:9","api_key":"mataroa-valid-key-123"}' | jget 'String(j.ok)')"
+fi
+
+if [ -z "$FAKE" ]; then
   check "test refuses a missing key" 400 "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d '{"library_id":"devto"}')"
   UNREACH=$(curl -s -b /tmp/u.txt -X POST $B/linked-apps/test -H "$J" -d '{"library_id":"devto","url":"http://127.0.0.1:9","api_key":"forem-valid-key-123"}')
   check "an unreachable application fails the test" false "$(echo "$UNREACH" | jget 'String(j.ok)')"

@@ -277,7 +277,7 @@ export const LinkedApplications = () => {
                             Nothing linked yet
                         </Typography>
                         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                            Add dev.to or any Forem instance from the library with its API key.
+                            Add dev.to, Forem or Mataroa from the library with its API key.
                         </Typography>
                         <Button variant="contained" sx={{ mt: 2 }} startIcon={<AddIcon />} onClick={() => setTab("library")}>
                             Open the library
@@ -383,7 +383,15 @@ export const LinkedApplications = () => {
                                             API reference <OpenInNewIcon sx={{ fontSize: 12, ml: 0.25 }} />
                                         </Link>
                                         <Typography variant="caption" color="text.secondary">
-                                            key header <Box component="span" sx={{ fontFamily: "monospace" }}>{item.api.key_header}</Box>
+                                            {item.api.auth === "bearer" ? (
+                                                <>
+                                                    auth <Box component="span" sx={{ fontFamily: "monospace" }}>Authorization: Bearer</Box>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    key header <Box component="span" sx={{ fontFamily: "monospace" }}>{item.api.key_header}</Box>
+                                                </>
+                                            )}
                                         </Typography>
                                     </Box>
                                 </Box>
@@ -528,11 +536,23 @@ export const LinkedApplications = () => {
                 <Box sx={{ px: 2.5, py: 2 }}>
                     <SectionHeading title="Forem API" />
                     <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                        Applications speak the Forem API: calls send the key in the <Box component="span" sx={{ fontFamily: "monospace" }}>api-key</Box> header and
-                        accept <Box component="span" sx={{ fontFamily: "monospace" }}>application/vnd.forem.api-v1+json</Box>. Testing calls{" "}
+                        Forem applications (dev.to and self-hosted instances) send the key in the{" "}
+                        <Box component="span" sx={{ fontFamily: "monospace" }}>api-key</Box> header and accept{" "}
+                        <Box component="span" sx={{ fontFamily: "monospace" }}>application/vnd.forem.api-v1+json</Box>. Testing calls{" "}
                         <Box component="span" sx={{ fontFamily: "monospace" }}>GET /api/users/me</Box>; publishing posts an article to{" "}
-                        <Box component="span" sx={{ fontFamily: "monospace" }}>POST /api/articles</Box>. The key is stored encrypted, shown only as its last four
-                        characters, and never returned to the browser.
+                        <Box component="span" sx={{ fontFamily: "monospace" }}>POST /api/articles</Box>; taking it down again sends{" "}
+                        <Box component="span" sx={{ fontFamily: "monospace" }}>published: false</Box>.
+                    </Typography>
+                    <SectionHeading title="Mataroa" />
+                    <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                        Mataroa sends the key as <Box component="span" sx={{ fontFamily: "monospace" }}>Authorization: Bearer</Box>. Testing calls{" "}
+                        <Box component="span" sx={{ fontFamily: "monospace" }}>GET /api/posts/</Box>; publishing is{" "}
+                        <Box component="span" sx={{ fontFamily: "monospace" }}>POST /api/posts/</Box>, and a post is identified by its slug, so taking it down
+                        is <Box component="span" sx={{ fontFamily: "monospace" }}>PATCH /api/posts/&lt;slug&gt;/</Box> with an empty{" "}
+                        <Box component="span" sx={{ fontFamily: "monospace" }}>published_at</Box>.
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                        Either way the key is stored encrypted, shown only as its last four characters, and never returned to the browser.
                     </Typography>
                 </Box>
             </Card>

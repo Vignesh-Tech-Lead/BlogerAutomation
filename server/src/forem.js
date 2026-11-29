@@ -72,6 +72,13 @@ const request = async ({ url, method, apiKey, keyHeader, accept, body }) => {
  */
 export async function testApplication({ url, apiKey, api }) {
     const mcp = api ?? {};
+    if (isMataroa(mcp)) {
+        try {
+            return await testMataroa({ baseUrl: normaliseBaseUrl(url), apiKey, api: mcp });
+        } catch {
+            return { ok: false, status: 0, message: "The application URL is not a valid address." };
+        }
+    }
     const accept = mcp.accept ?? "application/vnd.forem.api-v1+json";
     const keyHeader = mcp.key_header ?? "api-key";
     const verify = mcp.verify ?? { method: "GET", path: "/api/users/me" };
@@ -121,6 +128,16 @@ export async function testApplication({ url, apiKey, api }) {
  */
 export async function publishArticle({ url, apiKey, api, article }) {
     const mcp = api ?? {};
+    if (isMataroa(mcp)) {
+        // Mataroa takes the post's fields directly, not an `article` wrapper.
+        return publishMataroa({
+            baseUrl: normaliseBaseUrl(url),
+            apiKey,
+            api: mcp,
+            post: { title: article.title, content: article.body_markdown, excerpt: article.description },
+            published: article.published !== false,
+        });
+    }
     const publish = mcp.publish ?? { method: "POST", path: "/api/articles" };
     const endpoint = resolve(normaliseBaseUrl(url), publish.path);
     const result = await request({
@@ -147,6 +164,9 @@ export async function publishArticle({ url, apiKey, api, article }) {
  */
 export async function unpublishArticle({ url, apiKey, api, remoteId }) {
     const mcp = api ?? {};
+    if (isMataroa(mcp)) {
+        return unpublishMataroa({ baseUrl: normaliseBaseUrl(url), apiKey, api: mcp, remoteId });
+    }
     const path = mcp.publish?.path ?? "/api/articles";
     const endpoint = `${resolve(normaliseBaseUrl(url), path)}/${encodeURIComponent(remoteId)}`;
     const result = await request({
@@ -177,3 +197,110 @@ const safeParse = (value) => {
         return null;
     }
 };
+
+/* ------------------------------------------------------------------ *
+ *  Mataroa
+ * ------------------------------------------------------------------ *
+ *  https://mataroa.blog/api/docs/ — Bearer auth, JSON bodies, and a trailing
+ *  slash on every endpoint. A post is created with POST /api/posts/ and answered
+ *  with its slug and public URL; publishing is the presence of `published_at`,
+ *  so taking an article down is a PATCH with an empty `published_at`.
+ * ------------------------------------------------------------------ */
+
+const isMataroa = (api) => api?.auth === "bearer" || api?.protocol === "mataroa";
+
+/** Mataroa paths carry the post slug, which the caller learns after publishing. */
+const mataroaPath = (api, kind, fallback, remoteId) =>
+    String(api?.[kind]?.path ?? fallback).replace(":id", encodeURIComponent(remoteId ?? ""));
+
+const mataroaRequest = async ({ url, method, apiKey, body }) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+        const response = await fetch(url, {
+            method,
+            headers: {
+                accept: "application/json",
+                authorization: `Bearer ${apiKey}`,
+                ...(body ? { "content-type": "application/json" } : {}),
+            },
+            body: body ? JSON.stringify(body) : undefined,
+            signal: controller.signal,
+            redirect: "follow",
+        });
+        const text = await response.text();
+        let payload = null;
+        try {
+            payload = text ? JSON.parse(text) : null;
+        } catch {
+            payload = null;
+        }
+        return { ok: response.ok, status: response.status, payload, text };
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
+/** `GET /api/posts/` proves the key and says which blog it belongs to. */
+async function testMataroa({ baseUrl, apiKey, api }) {
+    const endpoint = resolve(baseUrl, mataroaPath(api, "verify", "/api/posts/"));
+    try {
+        const result = await mataroaRequest({ url: endpoint, method: api?.verify?.method ?? "GET", apiKey });
+        if (!result.ok) {
+            return { ok: false, status: result.status, message: describe(result.status, result.text?.slice(0, 160)) };
+        }
+        const list = result.payload?.[api?.verify_list ?? "post_list"] ?? [];
+        return {
+            ok: true,
+            status: result.status,
+            message: `Connected — ${Array.isArray(list) ? list.length : 0} post(s) on this blog.`,
+            username: null,
+            name: baseUrl.replace(/^https?:\/\//, ""),
+            checked_at: new Date().toISOString(),
+            endpoint,
+        };
+    } catch (error) {
+        const reason =
+            error?.name === "AbortError"
+                ? `No answer from ${baseUrl} within ${REQUEST_TIMEOUT_MS / 1000}s`
+                : "The application could not be reached from this server";
+        return { ok: false, status: 0, message: reason, endpoint };
+    }
+}
+
+/**
+ * Create the post. Mataroa has no separate draft, so a publish sets
+ * `published_at` (today, per its own example) and an unpublished push omits it.
+ */
+async function publishMataroa({ baseUrl, apiKey, api, post, published = true }) {
+    const endpoint = resolve(baseUrl, mataroaPath(api, "publish", "/api/posts/"));
+    const body = {
+        title: post.title,
+        body: post.content || post.excerpt || post.title,
+        ...(published ? { published_at: new Date().toISOString().slice(0, 10) } : {}),
+    };
+    const result = await mataroaRequest({ url: endpoint, method: api?.publish?.method ?? "POST", apiKey, body });
+    if (!result.ok) throw new Error(describe(result.status, result.text?.slice(0, 160)));
+    const created = result.payload ?? {};
+    return {
+        ...created,
+        // Mataroa identifies a post by its slug; that is what an update needs.
+        remote_id: created.slug ? String(created.slug) : "",
+        remote_url: created.url || "",
+    };
+}
+
+async function unpublishMataroa({ baseUrl, apiKey, api, remoteId }) {
+    const endpoint = resolve(baseUrl, mataroaPath(api, "unpublish", "/api/posts/:id/", remoteId));
+    const result = await mataroaRequest({
+        url: endpoint,
+        method: api?.unpublish?.method ?? "PATCH",
+        apiKey,
+        // An empty published_at is how Mataroa unpublishes a post.
+        body: { published_at: "" },
+    });
+    if (!result.ok && result.status !== 404) throw new Error(describe(result.status, result.text?.slice(0, 160)));
+    return result.payload;
+}
+
+export { isMataroa, publishMataroa, unpublishMataroa, testMataroa };

@@ -563,7 +563,15 @@ api.post(
         const entry = libraryEntry(req.body?.library_id);
         if (!entry) throw httpError(400, "Choose an application from the library.");
         const apiKey = String(req.body?.api_key || "").trim();
-        const url = req.body?.url ? normaliseBaseUrl(String(req.body.url)) : entry.url;
+        if (!apiKey) throw httpError(400, `Enter the API key for ${entry.name}.`);
+        let url = entry.url;
+        if (req.body?.url) {
+            try {
+                url = normaliseBaseUrl(String(req.body.url));
+            } catch {
+                throw httpError(400, `Enter a valid URL, for example ${entry.url}.`);
+            }
+        }
 
         const checked = await proveKey({ url, apiKey, api: entry.api });
 
@@ -613,7 +621,7 @@ api.post(
             try {
                 url = normaliseBaseUrl(rawUrl);
             } catch {
-                throw httpError(400, "Enter a valid URL, for example https://dev.to.");
+                throw httpError(400, `Enter a valid URL, for example ${entry?.url ?? "https://dev.to"}.`);
             }
         }
         const api = entry?.api ?? req.body?.api ?? { accept: FOREM_ACCEPT, key_header: "api-key" };

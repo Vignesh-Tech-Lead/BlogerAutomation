@@ -105,12 +105,26 @@ export type PublishRecord = {
     unpublished_at: string | null;
 };
 
-/** How to talk to a linked application (Forem: versioned accept + `api-key`). */
+/**
+ * How to talk to a linked application. Forem sends a versioned `accept` and an
+ * `api-key` header; Mataroa sends `Authorization: Bearer <key>` and addresses one
+ * post by its slug. Only the fields a protocol uses are present.
+ */
 export type AppProtocol = {
-    accept: string;
-    key_header: string;
+    /** Forem only: the versioned media type the instance expects. */
+    accept?: string;
+    /** Header that carries the key on a Forem instance (`api-key`). */
+    key_header?: string;
+    /** Set to `"bearer"` when the key travels as `Authorization: Bearer <key>`. */
+    auth?: "bearer";
     verify: { method: string; path: string };
     publish: { method: string; path: string };
+    update?: { method: string; path: string };
+    unpublish?: { method: string; path: string };
+    /** Response key that holds the list read by the verify call (Mataroa: `post_list`). */
+    verify_list?: string;
+    /** Field that makes a post public (Mataroa: `published_at`). */
+    published_field?: string;
 };
 
 /** An application in the library — configured by its API key alone. */

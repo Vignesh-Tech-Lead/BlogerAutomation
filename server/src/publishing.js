@@ -13,7 +13,13 @@ import { appApiForKey, publishArticle, unpublishArticle } from "./forem.js";
 import { computeUnpublishAt, getPublishSettings as getPublishSettingsFor, logActivity, parsePostTags } from "./policy.js";
 import { newId } from "./security.js";
 
-/** The article shape a Forem instance expects for `POST /api/articles`. */
+/**
+ * The payload for one outbound publish.
+ *
+ * It is expressed in the article shape the protocols share (title, body, excerpt,
+ * published) and each client maps it to its own API: Forem wraps it in
+ * `{ article: … }`, Mataroa takes the fields directly.
+ */
 export const foremArticle = (post, { published = true } = {}) => {
     const tags = parsePostTags(post.tags).slice(0, 4);
     const body = {
@@ -27,6 +33,9 @@ export const foremArticle = (post, { published = true } = {}) => {
     if (post.excerpt) body.description = post.excerpt.slice(0, 250);
     return body;
 };
+
+/** Mataroa identifies a post by its slug, so the slug is what a takedown sends. */
+export const remoteIdFor = (created) => created?.remote_id ?? (created?.id == null ? "" : String(created.id));
 
 /** Applications linked to this workspace. */
 export const publishTargets = async (userId) =>
@@ -59,7 +68,7 @@ export async function pushToApplication({ userId, post, app, mode }) {
         await recordPublish({
             ...record,
             ok: 1,
-            remoteId: created.remote_id,
+            remoteId: remoteIdFor(created),
             remoteUrl: created.remote_url,
             message: created.remote_url ? `Published to ${created.remote_url}` : "Published.",
         });
@@ -67,7 +76,7 @@ export async function pushToApplication({ userId, post, app, mode }) {
             app_id: app.id,
             app: app.name,
             ok: true,
-            remote_id: created.remote_id,
+            remote_id: remoteIdFor(created),
             url: created.remote_url,
             message: created.remote_url ? `Live at ${created.remote_url}` : "Published.",
         };

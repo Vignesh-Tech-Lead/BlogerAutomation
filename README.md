@@ -126,7 +126,16 @@ with two test accounts (`smoke@blogflow.test` / `Strong#Pass2026`); point
 npm run dev:server   # API only (node --watch)
 npm run dev:web      # frontend only
 npm run build        # production build of the SPA
-npm run smoke        # 32-check API suite (needs a running API + Supabase auth)
+npm run smoke        # 114-check API suite (needs a running API + Supabase auth)
+npm run fake:forem   # stand-in Forem on :4321 — FOREM_TEST_URL for the smoke test
+npm run fake:mataroa # stand-in Mataroa on :4322 — MATAROA_TEST_URL for the smoke test
+```
+
+With those two stand-ins running, the suite also proves that dev.to and Mataroa actually
+accept a publish and take it back down:
+
+```bash
+FOREM_TEST_URL=http://127.0.0.1:4321 MATAROA_TEST_URL=http://127.0.0.1:4322 npm run smoke
 ```
 
 ### Deploy to Vercel
@@ -196,7 +205,7 @@ GET/POST /posts · GET/PUT/DELETE /posts/:id
 POST /posts/:id/publish · /recycle · /restore
 POST /posts/:id/publish/:appId                                (send this post to one application now)
 DELETE /posts/:id/publish/:appId                              (take it down from one application)
-GET  /library                                              (Forem application catalogue)
+GET  /library                                              (application catalogue: Forem, Mataroa)
 GET/POST /linked-apps · PATCH/DELETE /linked-apps/:id
 POST /linked-apps/test                                     (prove a key before saving)
 POST /linked-apps/from-library                             (add by API key alone)
@@ -216,13 +225,24 @@ Authenticate machine-to-machine calls with `x-api-key: bf_live_…` (keys are st
 
 The recycle period is a **publishing rule**: it decides how long a post stays live on the application it was published to, so it lives under Publishing (`publish_settings`) and never with the API keys. MCP clients connect to the hosted workspace at `GET /settings/endpoint` → `https://blogflow-automation.vercel.app/api/mcp`.
 
-Linked applications come from the **library** (`server/src/library.js`): dev.to and any
-self-hosted Forem instance, configured by their API key alone. Calls follow
-<https://developers.forem.com/api> — the key travels in the `api-key` header, version 1
-needs `accept: application/vnd.forem.api-v1+json`, the key is proven with
-`GET /api/users/me` and an article is published with `POST /api/articles`. A key is tested
-before it is stored, and the stored key is encrypted (AES-256-GCM,
-`APP_SECRET`-derived) because publishing has to replay it; only the masked hint is returned.
+Linked applications come from the **library** (`server/src/library.js`), configured by
+their API key alone. A key is tested against the application before it is stored, and the
+stored key is encrypted (AES-256-GCM, `APP_SECRET`-derived) because publishing has to
+replay it; only the masked hint is returned. Each entry names a **protocol**, and the
+outbound clients in `server/src/forem.js` dispatch on it:
+
+| Protocol | Applications | Auth | Verify | Publish | Take down |
+| --- | --- | --- | --- | --- | --- |
+| `forem` | dev.to, self-hosted Forem | `api-key: <key>`, `accept: application/vnd.forem.api-v1+json` | `GET /api/users/me` | `POST /api/articles` | `PUT /api/articles/:id` with `published: false` |
+| `mataroa` | Mataroa | `Authorization: Bearer <key>` | `GET /api/posts/` (reads `post_list`) | `POST /api/posts/` | `PATCH /api/posts/<slug>/` with `published_at: ""` |
+
+Forem follows <https://developers.forem.com/api>; Mataroa follows
+<https://mataroa.blog/api/docs/> and differs in three ways worth knowing: **every path
+ends in a slash**, there is no `article` wrapper (`{title, body, published_at}` goes
+straight into the body), and a created post is identified by its **slug**, which is stored
+as the post's remote id. A post is public only when `published_at` is set, so unpublishing
+is the same `PATCH` with an empty `published_at` — which is also how a recycle removes it.
+Blog URLs look like `https://<username>.mataroa.blog/blog/<slug>/`.
 
 ## Connecting ChatGPT to the MCP endpoint
 
